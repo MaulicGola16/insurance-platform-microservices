@@ -1,0 +1,66 @@
+"""Validated settings from environment variables. Fails fast on bad values."""
+
+from functools import lru_cache
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=None, extra="ignore")
+
+    port: int = Field(8005, ge=1, le=65535)
+    log_level: str = "INFO"
+
+    database_url: str = Field(..., min_length=1)
+
+    auth_jwks_url: str = "http://auth-service:3001/.well-known/jwks.json"
+    jwt_issuer: str = "insurance-auth"
+    jwt_audience: str = "insurance-platform"
+
+    rag_service_url: str = "http://rag-service:8004"
+    catalog_service_url: str = "http://catalog-service:3002"
+    policy_service_url: str = "http://policy-service:8081"
+    claims_service_url: str = "http://claims-service:8003"
+    payment_service_url: str = "http://payment-service:8082"
+    http_timeout_seconds: float = Field(5.0, gt=0, le=60)
+
+    # Azure OpenAI (Foundry). Empty endpoint → deterministic local fallback (ADR-0005).
+    azure_openai_endpoint: str = ""
+    azure_openai_api_key: str = Field("", repr=False)
+    azure_openai_chat_deployment: str = "gpt-4.1-mini"
+    llm_timeout_seconds: float = Field(30.0, gt=0, le=300)
+    llm_max_completion_tokens: int = Field(800, ge=64, le=16_000)
+
+    agent_max_steps: int = Field(5, ge=1, le=10)
+    conversation_history_turns: int = Field(10, ge=0, le=50)
+
+    @field_validator(
+        "rag_service_url",
+        "catalog_service_url",
+        "policy_service_url",
+        "claims_service_url",
+        "payment_service_url",
+    )
+    @classmethod
+    def _http_url(cls, v: str) -> str:
+        if not v.startswith(("http://", "https://")):
+            raise ValueError("must be an http(s) URL")
+        return v.rstrip("/")
+
+    @field_validator("azure_openai_endpoint")
+    @classmethod
+    def _endpoint(cls, v: str) -> str:
+        v = v.strip()
+        if v and not v.startswith("https://"):
+            raise ValueError("must be an https URL")
+        return v
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.azure_openai_endpoint)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]  # values come from the environment

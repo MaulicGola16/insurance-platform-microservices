@@ -1,0 +1,13 @@
+# Runtime dependencies — exact pins (harness/dependency-policy.md). Dev/test tools: requirements-dev.txt
+fastapi==0.163.1
+starlette==1.10.0
+uvicorn==0.54.0
+pydantic==2.14.3
+pydantic-settings==2.16.3
+SQLAlchemy[asyncio]==2.1.8
+asyncpg==0.32.0
+alembic==1.20.1
+httpx==0.28.1
+PyJWT[crypto]==2.15.1
+cryptography==50.0.2
+structlog==26.1.0

@@ -1,0 +1,39 @@
+# agent-service
+
+AI assistant (ADR-0005): understands the user's question, calls read-only platform tools **with the caller's own JWT**, answers with sources, and escalates anything that changes data or money to a human as an `AgentTask`.
+
+- **Port:** 8005 · **Store:** PostgreSQL `agent_db` (conversation, message, agent_task, agent_audit; Alembic) · **Stack:** Python 3.14, FastAPI 0.163, SQLAlchemy 2.1 async, httpx
+- **LLM:** Azure OpenAI (Foundry) v1 API, `api-key` header, deployment from `AZURE_OPENAI_CHAT_DEPLOYMENT`. Empty `AZURE_OPENAI_ENDPOINT` → `LocalChatModel` (keyword routing, offline). Tests never call Azure.
+- Conventions: root `CLAUDE.md`. Spec: `specs/services/agent-service/{spec,plan,tasks}.md`.
+
+## Commands
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+alembic upgrade head                                   # needs DATABASE_URL
+uvicorn app.main:app_from_env --factory --reload --port 8005
+pytest --cov=app        # integration tests need initdb on PATH (not as root) or TEST_DATABASE_URL
+ruff check . && ruff format --check . && mypy app
+pip-audit -r requirements.txt
+```
+
+## Endpoints — contract: `specs/contracts/openapi/assistant.yaml`
+| Method | Path | Roles |
+|---|---|---|
+| POST | `/assistant/chat` | CUSTOMER, AGENT, ADMIN (SERVICE → 403) |
+| GET | `/assistant/conversations` | own |
+| GET | `/assistant/conversations/{id}` | owner only (others → 404 `CONVERSATION_NOT_FOUND`) |
+| GET | `/assistant/tasks` | CUSTOMER own · AGENT assigned · ADMIN all |
+| POST | `/assistant/tasks/{id}/resolve` | assigned AGENT, ADMIN |
+| GET | `/health` | public |
+
+## Tools (`app/services/tools.py`)
+`search_knowledge` → rag `POST /knowledge/search` · `list_plans` → catalog `GET /catalog/products` · `list_my_policies`/`get_policy` → policy · `list_my_claims`/`get_claim` → claims · `list_my_payments` → payment · `create_support_task` → local `agent_task` row (the only write).
+
+## Rules most likely to be gotten wrong
+- Tools forward the **caller's** bearer token — never a SERVICE token — so the owning service enforces RBAC + ownership.
+- The agent never cancels, refunds or edits anything; it creates an `OPEN` task. Customers' tasks get `assignedAgentId` from the JWT `agentId` claim; an AGENT's task is assigned to that agent; ADMIN's to nobody.
+- Model-supplied ids must match `^[A-Za-z0-9-]{1,64}$` before they go into an upstream path.
+- Tool results are flattened (nested objects such as `nominee`, `documents` dropped) and capped at 4 KB.
+- PII is masked (`guardrails.mask_pii`) before the message reaches the model, the DB or the audit log; UUIDs, `POL-…` and `CLM-…` numbers are preserved. Prompt-injection hits are refused without calling the model or tools and audited with `flagged=true`.
+- The final step offers no tools, so the loop always ends with a text answer (`AGENT_MAX_STEPS`).
+- Never log prompts, replies, user text or the API key.
