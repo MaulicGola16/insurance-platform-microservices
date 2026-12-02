@@ -490,3 +490,52 @@ async def test_forwarded_for_is_ignored_without_trust_proxy(gateway):
         a = await c.get("/api/catalog/x", headers={"X-Forwarded-For": "10.0.0.1"})
         b = await c.get("/api/catalog/x", headers={"X-Forwarded-For": "10.0.0.2"})
     assert (a.status_code, b.status_code) == (200, 429)  # both count against 127.0.0.1
+
+
+# ------------------------------------------------------------------ AI routes (ADR-0005)
+async def test_ai_routes_are_forwarded_and_require_a_token(h):
+    async with client(h) as c:
+        anon = await c.post("/api/assistant/chat", json={"message": "hi"})
+        chat = await c.post("/api/assistant/chat", headers=h.bearer(), json={"message": "hi"})
+        ask = await c.post("/api/knowledge/ask", headers=h.bearer(), json={"question": "cover?"})
+    assert anon.status_code == 401
+    assert (chat.status_code, chat.json()["url"]) == (200, "/assistant/chat")
+    assert (ask.status_code, ask.json()["url"]) == (200, "/knowledge/ask")
+    assert h.state.calls["agent"][0]["headers"]["x-user-role"] == "CUSTOMER"
+
+
+async def test_ai_routes_use_the_longer_ai_timeout(gateway):
+    h = await gateway(ai_upstream_timeout_ms=5_000)  # regular routes keep the 300 ms harness timeout
+    async with client(h) as c:
+        ai = await c.get("/api/assistant/slow", headers=h.bearer())
+        regular = await c.get("/api/policies/slow", headers=h.bearer())
+    assert ai.status_code == 200
+    assert regular.status_code == 504
+
+
+async def test_ai_timeout_still_applies(gateway):
+    h = await gateway(ai_upstream_timeout_ms=300)
+    async with client(h) as c:
+        res = await c.get("/api/knowledge/slow", headers=h.bearer())
+    assert (res.status_code, res.json()["code"]) == (504, "GATEWAY_TIMEOUT")
+
+
+async def test_assistant_chat_is_rate_limited_per_user(gateway):
+    h = await gateway(rate_limit_assistant_per_min=2)
+    async with client(h) as c:
+        codes = [
+            (await c.post("/api/assistant/chat", headers=h.bearer(), json={"message": "x"})).status_code
+            for _ in range(3)
+        ]
+        other_path = await c.get("/api/assistant/conversations", headers=h.bearer())
+    assert codes == [200, 200, 429]
+    assert other_path.status_code == 200
+
+
+async def test_knowledge_document_upload_gets_the_larger_limit(h):
+    token = h.bearer(role="ADMIN")
+    async with client(h) as c:
+        upload = await c.post("/api/knowledge/documents", headers=token, content=b"\0" * 5000)
+        other = await c.post("/api/knowledge/search", headers=token, content=b"\0" * 5000)
+    assert upload.status_code == 200
+    assert other.status_code == 413

@@ -23,6 +23,8 @@ ruff check . && ruff format --check . && mypy app && pip-audit -r requirements.t
 | `/api/payments` | payment-service:8082 | – |
 | `/api/claims` | claims-service:8003 | – |
 | `/api/notifications` | notification-service:8002 | – |
+| `/api/knowledge` | rag-service:8004 | – (document writes ADMIN-only, enforced in rag-service) |
+| `/api/assistant` | agent-service:8005 | – |
 Route table lives in `app/core/routes.py` (`ROUTES`). `GET /health` is the gateway's own. No contract of its own — it exposes the union of `specs/contracts/openapi/*.yaml`.
 
 ## Rules most likely to be gotten wrong
@@ -30,10 +32,10 @@ Route table lives in `app/core/routes.py` (`ROUTES`). `GET /health` is the gatew
 - **BR-3** RS256 only, `iss=insurance-auth`, `aud=insurance-platform`, 30 s skew; `role=SERVICE` → 401.
 - **BR-5** Strip client `X-User-Id`/`X-User-Role`, set them from the verified token; forward `Authorization` unchanged.
 - **BR-7** `check_path` on the **raw** path: `..`, `.`, `%2F`, `%5C`, `//`, `\`, bad/double encoding, any `internal` segment, unknown prefix → 404.
-- **BR-8** 100/min/IP global; 10/min/IP login+signup; 30/min/IP anonymous `POST /api/quotes`; 10/min/user `POST /api/payments`; 429 `RATE_LIMITED` + `Retry-After` + `RateLimit` headers; `/health` exempt; Redis down → `RATE_LIMIT_FAIL_OPEN`.
+- **BR-8** 100/min/IP global; 10/min/IP login+signup; 30/min/IP anonymous `POST /api/quotes`; 10/min/user `POST /api/payments`; 20/min/user `POST /api/assistant/chat` + `POST /api/knowledge/ask` (ADR-0005); 429 `RATE_LIMITED` + `Retry-After` + `RateLimit` headers; `/health` exempt; Redis down → `RATE_LIMIT_FAIL_OPEN`.
 - **BR-9** `X-Correlation-Id` kept only if `^[A-Za-z0-9-]{8,64}$`, else uuid4; echoed on every response, forwarded upstream.
-- **BR-11** Can't connect (refused/DNS/connect timeout) → 503 `SERVICE_UNAVAILABLE`; no response in `UPSTREAM_TIMEOUT_MS` → 504 `GATEWAY_TIMEOUT`; upstream error bodies pass through.
-- **BR-12** Body ≤ 1 MB; `POST /api/claims/{id}/documents` ≤ 11 MB → 413 (Content-Length checked up front, streamed bytes counted).
+- **BR-11** Can't connect (refused/DNS/connect timeout) → 503 `SERVICE_UNAVAILABLE`; no response in `UPSTREAM_TIMEOUT_MS` (`AI_UPSTREAM_TIMEOUT_MS` = 90 s for `/api/knowledge`, `/api/assistant`) → 504 `GATEWAY_TIMEOUT`; upstream error bodies pass through.
+- **BR-12** Body ≤ 1 MB; `POST /api/claims/{id}/documents` and `POST /api/knowledge/documents` ≤ 11 MB → 413 (Content-Length checked up front, streamed bytes counted).
 - **BR-13** JWKS cached `JWKS_CACHE_MS`; unknown `kid` → one refetch per `JWKS_COOLDOWN_MS`; stale keys used if refetch fails; no key at all → 503.
 
 ## Gotchas

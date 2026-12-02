@@ -27,7 +27,7 @@ from starlette.routing import Route
 from app.core.config import Settings
 from app.main import Deps, create_app
 
-UPSTREAMS = ["auth", "catalog", "quote", "policy", "payment", "notification"]
+UPSTREAMS = ["auth", "catalog", "quote", "policy", "payment", "notification", "rag", "agent"]
 
 
 def free_port() -> int:

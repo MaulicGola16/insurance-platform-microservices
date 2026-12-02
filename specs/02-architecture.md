@@ -18,6 +18,11 @@
                                   │          │           │          ▲
                                   └──────────┴───────────┴──────────┘
                                      RabbitMQ topic exchange `insurance.events`
+
+   AI layer (ADR-0005) — also behind the gateway:
+   /api/assistant ─► Agent :8005 (PG agent_db) ── caller's JWT ──► RAG, Catalog, Policy, Claims, Payment (read-only)
+   /api/knowledge ─► RAG   :8004 (PG rag_db + pgvector)
+                     both ──► Azure OpenAI (Foundry) /openai/v1 — or local fallback when not configured
 ```
 
 ## 2. Services, ports, stores
@@ -33,8 +38,10 @@
 | claims-service | 8003 | Python / FastAPI | PostgreSQL | `claims_db` |
 | policy-service | 8081 | Python / FastAPI | PostgreSQL | `policy_db` |
 | payment-service | 8082 | Python / FastAPI | PostgreSQL | `payment_db` |
+| rag-service | 8004 | Python / FastAPI + Azure OpenAI | PostgreSQL + pgvector | `rag_db` |
+| agent-service | 8005 | Python / FastAPI + Azure OpenAI (tool calling) | PostgreSQL | `agent_db` |
 
-Infra (docker-compose): PostgreSQL 16 (container `:5432`, host `:55432`; one server, one database + user per service), no MongoDB (ADR-0004), Redis 7 `:6379`, RabbitMQ 3 `:5672` / UI `:15672`, MailHog SMTP `:1025` / UI `:8025`.
+Infra (docker-compose): PostgreSQL 16 + pgvector (`infra/postgres/Dockerfile`, container `:5432`, host `:55432`; one server, one database + user per service), no MongoDB (ADR-0004), Redis 7 `:6379`, RabbitMQ 3 `:5672` / UI `:15672`, MailHog SMTP `:1025` / UI `:8025`.
 
 ## 3. Gateway routing
 | Public path prefix | Upstream | Auth |
@@ -46,6 +53,8 @@ Infra (docker-compose): PostgreSQL 16 (container `:5432`, host `:55432`; one ser
 | `/api/payments/**` | payment-service | JWT |
 | `/api/claims/**` | claims-service | JWT |
 | `/api/notifications/**` | notification-service | JWT |
+| `/api/knowledge/**` | rag-service | JWT (document writes ADMIN, enforced in the service); 90 s timeout |
+| `/api/assistant/**` | agent-service | JWT; `POST /api/assistant/chat` limited to 20/min/user; 90 s timeout |
 
 The gateway strips `/api` before forwarding. It never routes `/internal/**`.
 
@@ -68,6 +77,9 @@ Service-to-service calls (`/internal/**`) use a short-lived service token (clien
 | notification → auth | `GET /internal/users/{id}` | Recipient email/phone for a user id |
 | quote, policy → auth | `GET /auth/users/{id}` (caller's AGENT token) | Verify a customer is assigned to the calling agent; auth enforces the rule |
 | policy → quote | `GET /quotes/{id}` (caller's token) | Renewal: check the new quote is for the same plan before consuming it |
+| agent → rag | `POST /knowledge/search` (caller's token) | Ground answers in policy documents |
+| agent → catalog, policy, claims, payment | `GET` list/detail endpoints (caller's token) | Answer account questions; the owning service's RBAC/ownership applies unchanged. The agent never writes to them — sensitive requests become local `AgentTask`s for a human |
+| rag, agent → Azure OpenAI | `POST /openai/v1/embeddings`, `/openai/v1/chat/completions` (`api-key`) | Embeddings and generation (ADR-0005); 30 s timeout, 2 retries on 429/5xx |
 
 Timeouts 2 s, 2 retries with backoff on idempotent GETs, circuit breaker on policy/payment (Resilience4j) and quote (tenacity).
 

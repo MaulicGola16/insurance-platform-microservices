@@ -5,7 +5,9 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default [
-  { ignores: ['dist', 'coverage', 'node_modules', 'src/api/types/**'], languageOptions: { globals: { ...globals.browser, ...globals.node } } },
+  // A config object with only `ignores` is a global ignore; mixed with other keys it would not skip dist/.
+  { ignores: ['dist', 'coverage', 'node_modules', 'src/api/types/**'] },
+  { languageOptions: { globals: { ...globals.browser, ...globals.node } } },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   jsxA11y.flatConfigs.recommended,

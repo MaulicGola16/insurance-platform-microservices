@@ -27,6 +27,8 @@ Single public entry point for both portals. Validates JWTs, routes `/api/**` to 
   | `/api/payments/**` | `payment-service:8082` |
   | `/api/claims/**` | `claims-service:8003` |
   | `/api/notifications/**` | `notification-service:8002` |
+  | `/api/knowledge/**` | `rag-service:8004` (ADR-0005) |
+  | `/api/assistant/**` | `agent-service:8005` (ADR-0005) |
 
   Any other path → 404 `NOT_FOUND`.
 - **BR-2 Public allowlist** (no token required):
@@ -36,11 +38,11 @@ Single public entry point for both portals. Validates JWTs, routes `/api/**` to 
 - **BR-5 Identity headers.** Client-supplied `X-User-Id`, `X-User-Role` are always stripped; after successful validation the gateway sets them from `sub`/`role`. The original `Authorization` header is forwarded unchanged so services can re-verify.
 - **BR-6 Coarse RBAC.** Non-GET requests to `/api/catalog/**` require `role=ADMIN` → else 403. All other authorization (roles + ownership) is enforced by the owning service.
 - **BR-7 Internal routes.** After URL decoding and path normalisation, any request whose upstream path contains a segment `internal` at the start, or contains `..`, encoded slashes (`%2F`, `%5C`) or a double slash, is rejected with 404 `NOT_FOUND` (do not reveal existence).
-- **BR-8 Rate limits.** Sliding/fixed window of 60 s per client IP, counters in Redis: 100 requests across all routes; additionally 10 requests on `POST /api/auth/login`. Exceeding → 429 `RATE_LIMITED` with `Retry-After` and `RateLimit-*` headers. `/health` is exempt. If Redis is unavailable, behaviour follows `RATE_LIMIT_FAIL_OPEN` (default true locally; logged as warning).
+- **BR-8 Rate limits.** Sliding/fixed window of 60 s per client IP, counters in Redis: 100 requests across all routes; additionally 10 requests on `POST /api/auth/login`; per user, 20 requests on `POST /api/assistant/chat` + `POST /api/knowledge/ask` (LLM cost, ADR-0005). Exceeding → 429 `RATE_LIMITED` with `Retry-After` and `RateLimit-*` headers. `/health` is exempt. If Redis is unavailable, behaviour follows `RATE_LIMIT_FAIL_OPEN` (default true locally; logged as warning).
 - **BR-9 Correlation id.** Accept an incoming `X-Correlation-Id` if it matches `^[A-Za-z0-9-]{8,64}$`, else generate a UUIDv4. Forward upstream and return it on every response, including errors.
 - **BR-10 CORS.** Allow origins from config (default `http://localhost:5173`, `http://localhost:5174`), methods GET/POST/PUT/PATCH/DELETE/OPTIONS, request headers `Authorization, Content-Type, Idempotency-Key, X-Correlation-Id`, expose `X-Correlation-Id, Retry-After`, credentials false.
-- **BR-11 Upstream failures.** Connection refused/DNS failure → 503 `SERVICE_UNAVAILABLE`; no response within 10 s → 504 `GATEWAY_TIMEOUT`. Upstream error bodies pass through unchanged.
-- **BR-12 Body limits.** Requests are streamed; max body 1 MB, except `POST /api/claims/{id}/documents` up to 11 MB (10 MB file + multipart overhead) → else 413 `PAYLOAD_TOO_LARGE`.
+- **BR-11 Upstream failures.** Connection refused/DNS failure → 503 `SERVICE_UNAVAILABLE`; no response within 10 s (90 s for `/api/knowledge/**` and `/api/assistant/**`, which wait on the LLM) → 504 `GATEWAY_TIMEOUT`. Upstream error bodies pass through unchanged.
+- **BR-12 Body limits.** Requests are streamed; max body 1 MB, except `POST /api/claims/{id}/documents` and `POST /api/knowledge/documents` up to 11 MB (10 MB file + multipart overhead) → else 413 `PAYLOAD_TOO_LARGE`.
 - **BR-13 JWKS cache.** Keys cached for 10 min; an unknown `kid` triggers one refetch (cool-down 30 s). If JWKS cannot be fetched and no cached key matches → 503 `SERVICE_UNAVAILABLE` for protected routes.
 
 ## API
@@ -57,7 +59,7 @@ The gateway has no contract of its own; it exposes the union of the per-service 
 | GET | `/api/quotes/{id}` | public | optional auth (BR-4) |
 | POST | `/api/quotes/compare` | public | optional auth (BR-4) |
 | * | `/api/quotes/**` (other) | authenticated | |
-| * | `/api/policies/**`, `/api/payments/**`, `/api/claims/**`, `/api/notifications/**` | authenticated | service enforces role/ownership |
+| * | `/api/policies/**`, `/api/payments/**`, `/api/claims/**`, `/api/notifications/**`, `/api/knowledge/**`, `/api/assistant/**` | authenticated | service enforces role/ownership |
 | GET | `/health` | public | gateway's own health |
 | * | `/api/**/internal/**`, unknown prefixes | – | 404 (BR-7, BR-1) |
 

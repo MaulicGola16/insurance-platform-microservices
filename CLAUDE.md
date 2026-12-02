@@ -27,14 +27,18 @@ Stack (ADR-0004): **every backend service is Python 3.14 + FastAPI**, **PostgreS
 | claims-service (optional) | 8003 | Python / FastAPI | PostgreSQL `claims_db` | `services/claims-service` |
 | policy-service | 8081 | Python / FastAPI | PostgreSQL `policy_db` | `services/policy-service` |
 | payment-service | 8082 | Python / FastAPI | PostgreSQL `payment_db` | `services/payment-service` |
+| rag-service | 8004 | Python / FastAPI + Azure OpenAI | PostgreSQL `rag_db` + pgvector | `services/rag-service` |
+| agent-service | 8005 | Python / FastAPI + Azure OpenAI (tools) | PostgreSQL `agent_db` | `services/agent-service` |
 
-Infra: PostgreSQL (host port 55432 → avoids a local PG on 5432), Redis 6379, RabbitMQ 5672 (UI 15672), MailHog SMTP 1025 (UI 8025).
+AI (ADR-0005): Azure OpenAI on Microsoft Foundry via `AZURE_OPENAI_*` env vars (root `.env`); empty endpoint → deterministic local fallback, which is what all tests use. Never call Azure from tests.
+Infra: PostgreSQL + pgvector (host port 55432 → avoids a local PG on 5432), Redis 6379, RabbitMQ 5672 (UI 15672), MailHog SMTP 1025 (UI 8025).
 Public traffic: `http://localhost:8080/api/<service-prefix>/...` only.
 
 ## Run locally
 ```bash
 cp .env.example .env                       # fill dummy local values; never commit .env
 docker compose -f infra/docker-compose.yml --env-file .env up -d --build
+./scripts/create-ai-databases.sh           # once, only if your Postgres volume predates ADR-0005; then re-run `up -d`
 ./scripts/run-all-local.sh                 # alternative: run services on host
 ```
 Per-service test commands:
@@ -64,5 +68,5 @@ Security scans: `./scripts/scan-all.sh`.
 - Commit only when asked. Keep changes scoped to the service/task at hand.
 
 ## Build order
-auth → gateway → catalog → quote → policy → payment → notification → claims → customer portal → admin portal.
+auth → gateway → catalog → quote → policy → payment → notification → claims → customer portal → admin portal → rag → agent (ADR-0005).
 Done = contract implemented, tests green with ≥ 70% coverage, lint clean, `tasks.md` boxes ticked.

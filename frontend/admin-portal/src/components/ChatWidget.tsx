@@ -1,0 +1,238 @@
+import { FormEvent, KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import './ChatWidget.css';
+
+// Contract: specs/contracts/openapi/assistant.yaml (POST /assistant/chat via the gateway).
+const DEFAULT_API = 'http://127.0.0.1:8080/api';
+
+export type Citation = { documentId: string; title: string; excerpt: string };
+export type AgentTask = { id: string; type: string; summary: string; status: string };
+export type ChatResponse = {
+  conversationId: string;
+  reply: string;
+  citations: Citation[];
+  toolsUsed: string[];
+  task?: AgentTask | null;
+  blocked: boolean;
+};
+
+type ChatMessage =
+  | { id: number; role: 'user'; content: string }
+  | { id: number; role: 'assistant'; content: string; citations: Citation[]; toolsUsed: string[]; task?: AgentTask | null; blocked: boolean };
+
+export const STAFF_STARTERS = [
+  'Summarise the claims-handling SOP',
+  'What documents are needed for a cashless claim?',
+];
+
+type Props = {
+  token: string;
+  userName: string;
+  title?: string;
+  starters?: string[];
+  apiBase?: string;
+};
+
+async function postChat(apiBase: string, token: string, body: { conversationId?: string; message: string }): Promise<ChatResponse> {
+  const response = await fetch(`${apiBase}/assistant/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({ message: response.statusText }));
+    throw new Error(error.message || 'The assistant could not answer right now');
+  }
+  return await response.json() as ChatResponse;
+}
+
+function humanise(code: string) {
+  return code.toLowerCase().replace(/_/g, ' ');
+}
+
+function ChatIcon() {
+  return (
+    <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" />
+      <path d="M8.5 12h.01M12 12h.01M15.5 12h.01" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2 11 13" /><path d="M22 2 15 22l-4-9-9-4 20-7Z" /></svg>
+  );
+}
+
+export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', starters = STAFF_STARTERS, apiBase = DEFAULT_API }: Props) {
+  const [open, setOpen] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversationId, setConversationId] = useState<string | undefined>();
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const nextId = useRef(1);
+  const inputId = useId();
+  const panelId = useId();
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && typeof list.scrollTo === 'function') list.scrollTo({ top: list.scrollHeight });
+  }, [messages, busy]);
+
+  function close() {
+    setOpen(false);
+    launcherRef.current?.focus();
+  }
+
+  function reset() {
+    setMessages([]);
+    setConversationId(undefined);
+    setError('');
+    inputRef.current?.focus();
+  }
+
+  async function send(text: string) {
+    const message = text.trim();
+    if (!message || busy) return;
+    setError('');
+    setDraft('');
+    setMessages((current) => [...current, { id: nextId.current++, role: 'user', content: message }]);
+    setBusy(true);
+    try {
+      const result = await postChat(apiBase, token, { ...(conversationId ? { conversationId } : {}), message });
+      setConversationId(result.conversationId);
+      setMessages((current) => [...current, {
+        id: nextId.current++,
+        role: 'assistant',
+        content: result.reply,
+        citations: result.citations || [],
+        toolsUsed: result.toolsUsed || [],
+        task: result.task,
+        blocked: Boolean(result.blocked),
+      }]);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The assistant could not answer right now');
+    } finally {
+      setBusy(false);
+      inputRef.current?.focus();
+    }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void send(draft);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void send(draft);
+    }
+  }
+
+  function onPanelKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      close();
+    }
+  }
+
+  return (
+    <div className="chat-widget">
+      {open && (
+                <section className="chat-panel" id={panelId} role="dialog" aria-label={title} onKeyDown={onPanelKeyDown}>
+          <header className="chat-header">
+            <div>
+              <h2>{title}</h2>
+              <p>Answers come from policy documents, SOPs and the records you can access.</p>
+            </div>
+            <div className="chat-header-actions">
+              <button type="button" className="chat-text-button" onClick={reset} disabled={busy}>New chat</button>
+              <button type="button" className="chat-icon-button" onClick={close} aria-label="Close assistant"><CloseIcon /></button>
+            </div>
+          </header>
+
+          <div className="chat-messages" ref={listRef} aria-live="polite" aria-busy={busy}>
+            {messages.length === 0 && (
+              <div className="chat-empty">
+                <p>Hi {userName.split(' ')[0]}, how can I help?</p>
+                <ul className="chat-starters" aria-label="Suggested questions">
+                  {starters.map((starter) => (
+                    <li key={starter}><button type="button" onClick={() => void send(starter)} disabled={busy}>{starter}</button></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {messages.map((message) => message.role === 'user' ? (
+              <div key={message.id} className="chat-bubble user"><span className="chat-sr">You said: </span>{message.content}</div>
+            ) : (
+              <div key={message.id} className={`chat-bubble assistant${message.blocked ? ' blocked' : ''}`}>
+                <span className="chat-sr">Assistant: </span>
+                {message.blocked && <strong className="chat-blocked-label">Request blocked by safety check</strong>}
+                <p>{message.content}</p>
+                {message.citations.length > 0 && (
+                  <ul className="chat-citations" aria-label="Sources">
+                    {message.citations.map((citation, index) => (
+                      <li key={`${citation.documentId}-${index}`} title={citation.excerpt}>Source: {citation.title}</li>
+                    ))}
+                  </ul>
+                )}
+                {message.task && (
+                  <div className="chat-task" role="note">
+                    <strong>Sent to our team for review</strong>
+                    <span>{humanise(message.task.type)} · {humanise(message.task.status)}</span>
+                    <small>{message.task.summary}</small>
+                  </div>
+                )}
+                {message.toolsUsed.length > 0 && <small className="chat-tools">Used: {message.toolsUsed.join(', ')}</small>}
+              </div>
+            ))}
+            {busy && <div className="chat-typing" role="status">Assistant is thinking…</div>}
+          </div>
+
+          {error && <div className="chat-error" role="alert">{error}</div>}
+
+          <form className="chat-form" onSubmit={onSubmit}>
+            <label htmlFor={inputId} className="chat-sr">Message the assistant</label>
+            <textarea
+              id={inputId}
+              ref={inputRef}
+              value={draft}
+              rows={2}
+              maxLength={2000}
+              placeholder="Ask about cover, claims or payments…"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onKeyDown}
+            />
+            <button type="submit" className="chat-send" disabled={busy || !draft.trim()} aria-label="Send message"><SendIcon /></button>
+          </form>
+        </section>
+      )}
+      <button
+        type="button"
+        ref={launcherRef}
+        className="chat-launcher"
+        aria-label={open ? 'Close assistant' : 'Open assistant'}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        {open ? <CloseIcon /> : <ChatIcon />}
+      </button>
+    </div>
+  );
+}

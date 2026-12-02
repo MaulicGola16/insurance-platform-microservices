@@ -1,6 +1,7 @@
 import { SubmitEvent, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { ChatWidget } from './components/ChatWidget';
 
 const API = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
 
@@ -27,6 +28,8 @@ const implementationStatus = [
   { name: 'Admin/Agent portal', detail: 'Role-aware operations portal is deployed', status: 'Live' },
   { name: 'Customer flow', detail: 'Catalog, quotes, policies, payments and claims are connected', status: 'Live' },
   { name: 'Docker delivery', detail: 'Both portals and all core services run in Compose', status: 'Live' },
+  { name: 'AI assistant', detail: 'Agent answers account questions with tools and escalates sensitive requests', status: 'Live' },
+  { name: 'RAG knowledge base', detail: 'Policy documents indexed in pgvector; grounded answers with sources', status: 'Live' },
 ];
 
 async function api<T>(path: string, token?: string, options: RequestInit = {}): Promise<T> {
@@ -333,6 +336,8 @@ function App() {
           </section>
         )}
       </main>
+
+      {user && token && <ChatWidget token={token} userName={user.fullName} />}
 
       {selected && (
         <div className="modal-backdrop">

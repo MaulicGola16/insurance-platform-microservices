@@ -42,8 +42,13 @@
 - [x] T-27 Fill `services/api-gateway/CLAUDE.md` (port, upstream map, public allowlist, test command).
 - [x] T-28 Keep route table in sync with `specs/02-architecture.md` §3 — change the spec first.
 
+## AI routes (ADR-0005)
+- [x] T-29 Route `/api/knowledge` → rag-service, `/api/assistant` → agent-service (`RAG_URL`, `AGENT_URL`).
+- [x] T-30 `AI_UPSTREAM_TIMEOUT_MS` (90 s) for LLM-backed routes; 11 MB limit on `POST /api/knowledge/documents`.
+- [x] T-31 Per-user limit `RATE_LIMIT_ASSISTANT_PER_MIN` on `POST /api/assistant/chat` and `POST /api/knowledge/ask`; tests.
+
 ## Definition of Done
-- [ ] All 7 upstreams reachable via `/api/<prefix>` in docker compose
+- [ ] All 9 upstreams reachable via `/api/<prefix>` in docker compose
 - [x] Acceptance criteria 1–8 pass; `/internal/**` unreachable from outside
 - [ ] Coverage ≥ 70%, lint clean, no Critical/High findings (pip-audit clean; Semgrep, Trivy image scan pending)
 - [x] No secrets in code; `.env.example` complete

@@ -17,6 +17,7 @@ class Route:
     ] = ()  # (method, pattern) needing no token; token still verified if sent
     public_methods: tuple[str, ...] = ()  # every path under the prefix is public for these methods
     write_role: str | None = None  # role required for non-GET/HEAD methods (BR-6)
+    slow: bool = False  # LLM-backed upstream → AI_UPSTREAM_TIMEOUT_MS (ADR-0005)
 
 
 ROUTES: tuple[Route, ...] = (
@@ -35,9 +36,14 @@ ROUTES: tuple[Route, ...] = (
     Route("/api/payments", "payment"),
     Route("/api/claims", "claims"),
     Route("/api/notifications", "notification"),
+    Route("/api/knowledge", "rag", slow=True),  # ADR-0005; document writes are ADMIN-only in rag-service
+    Route("/api/assistant", "agent", slow=True),  # ADR-0005
 )
 
-UPLOAD_ROUTE = re.compile(r"^/api/claims/[^/]+/documents$")
+# Rate-limited per user (BR-8): every call here costs LLM tokens.
+AI_CHAT_PATHS = frozenset({"/api/assistant/chat", "/api/knowledge/ask"})
+
+UPLOAD_ROUTE = re.compile(r"^/api/(claims/[^/]+/documents|knowledge/documents)$")
 _VALID_ESCAPES = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _ENCODED_SLASH = re.compile(r"%(2f|5c)", re.IGNORECASE)
 _STILL_ENCODED = re.compile(r"%[0-9A-Fa-f]{2}")

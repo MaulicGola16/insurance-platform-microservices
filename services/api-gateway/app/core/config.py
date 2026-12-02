@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     payment_url: str = "http://payment-service:8082"
     claims_url: str = "http://claims-service:8003"
     notification_url: str = "http://notification-service:8002"
+    rag_url: str = "http://rag-service:8004"
+    agent_url: str = "http://agent-service:8005"
 
     auth_jwks_url: str = "http://auth-service:3001/.well-known/jwks.json"
     jwt_issuer: str = "insurance-auth"
@@ -31,10 +33,12 @@ class Settings(BaseSettings):
     rate_limit_auth_per_min: int = Field(10, ge=1, le=100_000)
     rate_limit_anon_quote_per_min: int = Field(30, ge=1, le=100_000)
     rate_limit_payment_per_min: int = Field(10, ge=1, le=100_000)
+    rate_limit_assistant_per_min: int = Field(20, ge=1, le=100_000)
     rate_limit_fail_open: bool = True
 
     cors_origins: str = "http://localhost:5173,http://localhost:5174"
     upstream_timeout_ms: int = Field(10_000, ge=100, le=120_000)
+    ai_upstream_timeout_ms: int = Field(90_000, ge=100, le=300_000)
     max_body_bytes: int = Field(1_048_576, ge=1_024, le=104_857_600)
     max_upload_bytes: int = Field(11_534_336, ge=1_024, le=104_857_600)
     trust_proxy: bool = False
@@ -52,6 +56,8 @@ class Settings(BaseSettings):
         "payment_url",
         "claims_url",
         "notification_url",
+        "rag_url",
+        "agent_url",
         "auth_jwks_url",
     )
     @classmethod
@@ -70,6 +76,8 @@ class Settings(BaseSettings):
             "payment": self.payment_url,
             "claims": self.claims_url,
             "notification": self.notification_url,
+            "rag": self.rag_url,
+            "agent": self.agent_url,
         }
 
     @property

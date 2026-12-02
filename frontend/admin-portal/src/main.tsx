@@ -1,11 +1,26 @@
 import { SubmitEvent, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { ChatWidget } from './components/ChatWidget';
+import { Escalations } from './components/Escalations';
+import { KnowledgeBase } from './components/KnowledgeBase';
 
 const API = 'http://127.0.0.1:8080/api';
 
 type User = { fullName: string; email: string; role: string };
 type DataMap = Record<string, unknown>;
+
+// Error body per contract: {code, message, details?, correlationId}. Falls back to the raw text.
+async function errorMessage(response: Response): Promise<string> {
+  const text = await response.text();
+  try {
+    const body = JSON.parse(text) as { message?: string; detail?: string };
+    if (body.message || body.detail) return String(body.message || body.detail);
+  } catch {
+    // not JSON
+  }
+  return `${response.status} ${text || response.statusText}`;
+}
 
 async function api<T>(path: string, token: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(API + path, {
@@ -16,7 +31,7 @@ async function api<T>(path: string, token: string, options: RequestInit = {}): P
       ...options.headers,
     },
   });
-  if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+  if (!response.ok) throw new Error(await errorMessage(response));
   if (response.status === 204) return null as T;
   return await response.json() as T;
 }
@@ -52,7 +67,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: form.get('email'), password: form.get('password') }),
       });
-      if (!response.ok) throw new Error('Login failed');
+      if (!response.ok) throw new Error(await errorMessage(response));
       const result = await response.json();
       if (result.user.role === 'CUSTOMER') throw new Error('This portal is for ADMIN and AGENT accounts');
       setToken(result.accessToken);
@@ -100,7 +115,10 @@ function App() {
     ['payments', 'Payments'],
     ['notifications', 'Notifications'],
     ['claims', 'Claims'],
+    ['knowledge', 'Knowledge base'],
+    ['escalations', 'AI escalations'],
   ];
+  const titles: Record<string, string> = { knowledge: 'Knowledge base', escalations: 'AI escalations' };
 
   return (
     <div className="shell">
@@ -108,14 +126,14 @@ function App() {
         <div className="brand">N <span>Nexora Ops</span></div>
         <nav>
           {navigation.map(([id, label]) => (
-            <button type="button" key={id} onClick={() => setView(id)}>{label}</button>
+            <button type="button" key={id} onClick={() => setView(id)} aria-current={view === id ? 'page' : undefined}>{label}</button>
           ))}
         </nav>
         <button type="button" className="logout" onClick={() => { setToken(''); setUser(null); }}>Sign out</button>
       </aside>
       <main>
         <header>
-          <div><p>Operations workspace</p><h1>{view[0].toUpperCase() + view.slice(1)}</h1></div>
+          <div><p>Operations workspace</p><h1>{titles[view] || view[0].toUpperCase() + view.slice(1)}</h1></div>
           <div className="person">
             <span>{user.fullName.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span>
             <div><b>{user.fullName}</b><small>{user.role}</small></div>
@@ -127,7 +145,9 @@ function App() {
             <article key={String(label)}><span>{String(label)}</span><strong>{String(count)}</strong></article>
           ))}
         </section>
-        {view === 'claims' ? (
+        {view === 'knowledge' && <KnowledgeBase apiBase={API} token={token} role={user.role} errorMessage={errorMessage} />}
+        {view === 'escalations' && <Escalations apiBase={API} token={token} errorMessage={errorMessage} />}
+        {view === 'knowledge' || view === 'escalations' ? null : view === 'claims' ? (
           <section className="table">
             <h2>Claims queue</h2>
             {claims.map((claim) => <div key={JSON.stringify(claim)}>{JSON.stringify(claim)}</div>)}
@@ -141,6 +161,7 @@ function App() {
           </section>
         )}
       </main>
+      <ChatWidget token={token} userName={user.fullName} apiBase={API} />
     </div>
   );
 }

@@ -1,0 +1,230 @@
+openapi: 3.0.3
+info:
+  title: rag-service API (knowledge base)
+  version: 1.0.0
+  description: |
+    Retrieval-augmented generation over policy wordings, T&Cs, claim guides and SOPs (ADR-0005).
+    Pipeline: ingest → extract text → chunk → embed (Azure OpenAI or local fallback) → pgvector → retrieve → grounded answer.
+    Every endpoint except /health requires a JWT. Documents have an audience: PUBLIC (all roles) or STAFF (AGENT, ADMIN).
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8004
+    description: direct (local debugging only)
+tags:
+  - name: documents
+  - name: retrieval
+security:
+  - bearerAuth: []
+
+paths:
+  /knowledge/documents:
+    post:
+      tags: [documents]
+      summary: Upload and index a document (ADMIN). PDF, plain text or Markdown, ≤ 10 MB.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title, docType]
+              properties:
+                file: { type: string, format: binary }
+                title: { type: string, minLength: 3, maxLength: 200 }
+                docType: { $ref: '#/components/schemas/DocType' }
+                audience: { $ref: '#/components/schemas/Audience' }
+                productType: { $ref: '#/components/schemas/ProductType' }
+                planId: { type: string, format: uuid }
+      responses:
+        '201': { description: Indexed, content: { application/json: { schema: { $ref: '#/components/schemas/Document' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: File larger than 10 MB (PAYLOAD_TOO_LARGE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not a PDF / text / Markdown file (UNSUPPORTED_MEDIA_TYPE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: No extractable text, e.g. a scanned PDF (NO_TEXT_EXTRACTED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Embedding model unavailable (DEPENDENCY_UNAVAILABLE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    get:
+      tags: [documents]
+      summary: List indexed documents (AGENT, ADMIN)
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Document' } }
+                  total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /knowledge/documents/{documentId}:
+    parameters:
+      - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [documents]
+      summary: Get one document's metadata (AGENT, ADMIN)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Document' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: DOCUMENT_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      tags: [documents]
+      summary: Delete a document and its chunks (ADMIN)
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: DOCUMENT_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /knowledge/reindex:
+    post:
+      tags: [documents]
+      summary: Re-embed every chunk whose embedding_model differs from the configured model (ADMIN)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reindexedChunks, embeddingModel]
+                properties:
+                  reindexedChunks: { type: integer }
+                  embeddingModel: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: Embedding model unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /knowledge/search:
+    post:
+      tags: [retrieval]
+      summary: Top-k similarity search, filtered by the caller's role (CUSTOMER → PUBLIC only) and optional product/plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results: { type: array, items: { $ref: '#/components/schemas/SearchResult' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Embedding model unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /knowledge/ask:
+    post:
+      tags: [retrieval]
+      summary: Answer a question from retrieved context only, with citations. Audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AskRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Answer' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Language or embedding model unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /health:
+    get:
+      tags: [retrieval]
+      security: [{}]
+      summary: Health — {status, checks:{postgres, llm}}; llm is "AZURE_OPENAI" or "LOCAL_FALLBACK"
+      responses:
+        '200': { description: UP }
+        '503': { description: DOWN }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    BadRequest: { description: VALIDATION_ERROR, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: UNAUTHENTICATED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: FORBIDDEN, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    DocType: { type: string, enum: [POLICY_WORDING, TERMS, CLAIM_GUIDE, SOP, FAQ] }
+    Audience: { type: string, enum: [PUBLIC, STAFF], default: PUBLIC }
+    ProductType: { type: string, enum: [HEALTH, MOTOR, LIFE] }
+    Document:
+      type: object
+      required: [id, title, docType, audience, chunkCount, embeddingModel, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        docType: { $ref: '#/components/schemas/DocType' }
+        audience: { $ref: '#/components/schemas/Audience' }
+        productType: { $ref: '#/components/schemas/ProductType', nullable: true }
+        planId: { type: string, format: uuid, nullable: true }
+        sourceFilename: { type: string, nullable: true }
+        chunkCount: { type: integer }
+        embeddingModel: { type: string }
+        createdBy: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    SearchRequest:
+      type: object
+      additionalProperties: false
+      required: [query]
+      properties:
+        query: { type: string, minLength: 2, maxLength: 1000 }
+        topK: { type: integer, minimum: 1, maximum: 10, default: 5 }
+        productType: { $ref: '#/components/schemas/ProductType' }
+        planId: { type: string, format: uuid }
+    SearchResult:
+      type: object
+      required: [chunkId, documentId, title, docType, content, score]
+      properties:
+        chunkId: { type: string, format: uuid }
+        documentId: { type: string, format: uuid }
+        title: { type: string }
+        docType: { $ref: '#/components/schemas/DocType' }
+        content: { type: string }
+        score: { type: number, description: 'cosine similarity, 0..1' }
+    AskRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 2, maxLength: 1000 }
+        productType: { $ref: '#/components/schemas/ProductType' }
+        planId: { type: string, format: uuid }
+    Citation:
+      type: object
+      required: [documentId, title, chunkId, excerpt]
+      properties:
+        documentId: { type: string, format: uuid }
+        title: { type: string }
+        chunkId: { type: string, format: uuid }
+        excerpt: { type: string, maxLength: 300 }
+    Answer:
+      type: object
+      required: [answer, citations, grounded, model]
+      properties:
+        answer: { type: string }
+        citations: { type: array, items: { $ref: '#/components/schemas/Citation' } }
+        grounded: { type: boolean, description: false when nothing relevant was found and no model answer was produced }
+        model: { type: string, description: chat deployment name or "local-extractive" }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

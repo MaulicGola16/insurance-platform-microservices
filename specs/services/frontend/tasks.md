@@ -52,3 +52,12 @@
 - [ ] Acceptance criteria 1–8 pass (Playwright).
 - [ ] Coverage ≥ 70%, lint/type-check clean, no High/Critical dependency or image findings.
 - [ ] Both portals served via `docker compose up` (5173 / 5174) proxying `/api` to the gateway.
+
+## Phase AI — Assistant, knowledge base and escalations (ADR-0005)
+Contracts: `specs/contracts/openapi/assistant.yaml`, `specs/contracts/openapi/knowledge.yaml`.
+- [x] T-AI-1 `ChatWidget` in both portals (`src/components/ChatWidget.tsx` + `.css`): floating launcher, dialog panel, user/assistant bubbles, citation chips (excerpt on hover), "Used: <tools>" line, escalation callout for a returned `task`, warning style when `blocked`, starter prompts, Enter sends / Shift+Enter newline, `conversationId` kept across turns, "New chat" resets, Escape closes and returns focus, `aria-live` message list, full-width panel under 480 px.
+- [x] T-AI-2 Customer portal renders the widget when signed in; build tracker lists "AI assistant" and "RAG knowledge base".
+- [x] T-AI-3 Admin portal "Knowledge base" view: document list (AGENT read-only); ADMIN upload (multipart PDF/TXT/MD + title, docType, audience, productType), delete with inline confirm, "Re-index embeddings".
+- [x] T-AI-4 Admin portal "AI escalations" view: OPEN/All filter, task table, Approve / Reject / Mark done with a required inline note → `POST /assistant/tasks/{id}/resolve`.
+- [x] T-AI-5 Admin portal shows the contract's error `message` instead of raw status text.
+- [x] T-AI-6 Customer portal test setup (`src/test/setup.ts`, testing-library cleanup) and `ChatWidget.test.tsx` (open/focus, send + citations + tools, conversationId reuse + reset, Shift+Enter, escalation, blocked, API error, Escape). ESLint global ignore fixed so `dist/` is not linted.

@@ -17,7 +17,7 @@ from starlette.responses import Response, StreamingResponse
 from app.core import errors
 from app.core.config import Settings
 from app.core.errors import GatewayError, error_response
-from app.core.routes import UPLOAD_ROUTE, Route, check_path, find_route, is_public
+from app.core.routes import AI_CHAT_PATHS, UPLOAD_ROUTE, Route, check_path, find_route, is_public
 from app.services.jwks import JwksVerifier, KeysUnavailable, TokenInvalid
 from app.services.ratelimit import LimiterUnavailable, RateLimiter, RateResult, headers_for
 
@@ -131,6 +131,8 @@ class Gateway:
             await self._limit("quote", f"ip:{ip}", s.rate_limit_anon_quote_per_min, seen)
         if method == "POST" and path == "/api/payments" and user is not None:
             await self._limit("payment", f"user:{user['sub']}", s.rate_limit_payment_per_min, seen)
+        if method == "POST" and path in AI_CHAT_PATHS and user is not None:
+            await self._limit("assistant", f"user:{user['sub']}", s.rate_limit_assistant_per_min, seen)
 
         if (
             route.write_role
@@ -180,8 +182,11 @@ class Gateway:
                     raise _BodyTooLarge
                 yield chunk
 
+        extra: dict[str, Any] = {}
+        if route.slow:
+            extra["timeout"] = httpx.Timeout(self.settings.ai_upstream_timeout_ms / 1000)
         upstream_req = self.http.build_request(
-            request.method, url, headers=headers, content=body() if has_body else None
+            request.method, url, headers=headers, content=body() if has_body else None, **extra
         )
         try:
             upstream_resp = await self.http.send(upstream_req, stream=True)
