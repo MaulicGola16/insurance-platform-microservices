@@ -146,7 +146,7 @@ components:
         reply: { type: string }
         citations: { type: array, items: { $ref: '#/components/schemas/Citation' } }
         toolsUsed: { type: array, items: { type: string }, description: tool names called this turn, in order }
-        task: { $ref: '#/components/schemas/AgentTask', nullable: true }
+        task: { allOf: [{ $ref: '#/components/schemas/AgentTask' }], nullable: true }
         blocked: { type: boolean, description: true when a guardrail refused the message (prompt injection) }
     Message:
       type: object

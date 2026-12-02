@@ -43,7 +43,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '413': { description: File larger than 10 MB (PAYLOAD_TOO_LARGE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not a PDF / text / Markdown file (UNSUPPORTED_MEDIA_TYPE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '422': { description: No extractable text, e.g. a scanned PDF (NO_TEXT_EXTRACTED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'No extractable text, e.g. a scanned PDF (NO_TEXT_EXTRACTED)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Embedding model unavailable (DEPENDENCY_UNAVAILABLE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     get:
       tags: [documents]
