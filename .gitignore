@@ -1,0 +1,56 @@
+# Secrets & local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+infra/keys/
+.claude/settings.local.json
+
+# Node
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+.vite/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+coverage.xml
+.coverage
+htmlcov/
+
+# Java
+target/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+
+# Test & scan output
+playwright-report/
+test-results/
+.scannerwork/
+dependency-check-report.*
+semgrep-report.*
+trivy-report.*
+gitleaks-report.*
+
+# Runtime data
+data/
+*.log
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db

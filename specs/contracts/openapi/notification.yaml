@@ -1,0 +1,154 @@
+openapi: 3.0.3
+info:
+  title: notification-service API
+  version: 1.0.0
+  description: |
+    Email/SMS notifications. Sending is driven by events (see asyncapi.yaml);
+    this API exposes the notification log and admin operations only.
+    Locally email → MailHog (:8025), SMS → console log.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8002
+    description: direct (local debugging only)
+tags:
+  - name: notifications
+  - name: admin
+security:
+  - bearerAuth: []
+
+paths:
+  /notifications:
+    get:
+      tags: [notifications]
+      summary: List notifications — CUSTOMER/AGENT own; ADMIN any (userId filter)
+      parameters:
+        - { name: userId, in: query, schema: { type: string, format: uuid }, description: ADMIN only }
+        - { name: channel, in: query, schema: { type: string, enum: [EMAIL, SMS] } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/NotificationStatus' } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /notifications/{notificationId}:
+    parameters:
+      - { $ref: '#/components/parameters/NotificationId' }
+    get:
+      tags: [notifications]
+      summary: Get one notification (owner or ADMIN)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Notification' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /notifications/{notificationId}/retry:
+    parameters:
+      - { $ref: '#/components/parameters/NotificationId' }
+    post:
+      tags: [admin]
+      summary: Re-queue a FAILED notification (ADMIN)
+      responses:
+        '202': { description: Re-queued, content: { application/json: { schema: { $ref: '#/components/schemas/Notification' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Not in FAILED state (code INVALID_STATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /notifications/templates:
+    get:
+      tags: [admin]
+      summary: List templates (ADMIN)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Template' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /notifications/templates/{code}:
+    parameters:
+      - { name: code, in: path, required: true, schema: { $ref: '#/components/schemas/TemplateCode' } }
+    put:
+      tags: [admin]
+      summary: Update a template's subject/body (ADMIN). Body is a sandboxed Jinja2 template.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, bodyTemplate]
+              properties:
+                channel: { type: string, enum: [EMAIL, SMS] }
+                subject: { type: string }
+                bodyTemplate: { type: string, maxLength: 10000 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Template' } } } }
+        '400': { description: Template does not compile (code INVALID_TEMPLATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    NotificationId: { name: notificationId, in: path, required: true, schema: { type: string } }
+  responses:
+    Unauthorized: { description: Missing/invalid token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Not owner / ADMIN required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    NotificationStatus: { type: string, enum: [QUEUED, SENT, FAILED] }
+    TemplateCode:
+      type: string
+      enum: [POLICY_PURCHASED, POLICY_ISSUED, POLICY_CANCELLED, RENEWAL_REMINDER, PAYMENT_SUCCEEDED, PAYMENT_FAILED, REFUND_PROCESSED, CLAIM_FILED, CLAIM_STATUS_CHANGED]
+    Notification:
+      type: object
+      properties:
+        id: { type: string }
+        userId: { type: string, format: uuid }
+        channel: { type: string, enum: [EMAIL, SMS] }
+        template: { $ref: '#/components/schemas/TemplateCode' }
+        to: { type: string, description: masked for non-ADMIN (e.g. a***@x.com) }
+        subject: { type: string, nullable: true }
+        body: { type: string }
+        status: { $ref: '#/components/schemas/NotificationStatus' }
+        attempts: { type: integer }
+        lastError: { type: string, nullable: true }
+        sourceEventId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        sentAt: { type: string, format: date-time, nullable: true }
+    Template:
+      type: object
+      properties:
+        code: { $ref: '#/components/schemas/TemplateCode' }
+        channel: { type: string, enum: [EMAIL, SMS] }
+        subject: { type: string, nullable: true }
+        bodyTemplate: { type: string }
+        updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

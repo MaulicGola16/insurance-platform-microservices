@@ -1,0 +1,85 @@
+{
+  "planId": "b2c0ffee-0001-4000-8000-0000000000a1",
+  "productId": "a1c0ffee-0001-4000-8000-000000000001",
+  "name": "Silver",
+  "description": "Essential hospital cover.",
+  "active": true,
+  "coverage": [
+    {
+      "name": "Hospitalisation",
+      "limit": 100000000,
+      "description": "In-patient treatment up to the sum insured"
+    },
+    {
+      "name": "Day-care procedures",
+      "limit": 20000000
+    },
+    {
+      "name": "Ambulance",
+      "limit": 200000
+    }
+  ],
+  "exclusions": [
+    "Cosmetic surgery",
+    "Pre-existing diseases in the first 2 years"
+  ],
+  "sumInsuredOptions": [
+    30000000,
+    50000000,
+    100000000
+  ],
+  "termOptionsMonths": [
+    12,
+    24,
+    36
+  ],
+  "addOns": [
+    {
+      "code": "ROOM_RENT_WAIVER",
+      "name": "Room rent waiver",
+      "pricePaise": 150000
+    }
+  ],
+  "productType": "HEALTH",
+  "premiumRule": {
+    "baseRatePerLakh": 123457,
+    "riskFactorBasis": "AGE",
+    "riskBands": [
+      {
+        "min": 18,
+        "max": 35,
+        "factor": 1
+      },
+      {
+        "min": 36,
+        "max": 45,
+        "factor": 1.3
+      },
+      {
+        "min": 46,
+        "max": 60,
+        "factor": 1.8
+      },
+      {
+        "min": 61,
+        "max": 75,
+        "factor": 2.6
+      }
+    ],
+    "sumInsuredBands": [
+      {
+        "minPaise": 10000000,
+        "maxPaise": 29999999,
+        "factor": 1.05
+      },
+      {
+        "minPaise": 30000000,
+        "maxPaise": 100000000,
+        "factor": 0.95
+      }
+    ],
+    "taxRate": 0.18,
+    "version": 1,
+    "effectiveFrom": "2026-06-15T10:00:00.000Z"
+  }
+}

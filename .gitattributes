@@ -1,0 +1,11 @@
+# Normalise all text files to LF in the repo (editors/tools on Windows may write CRLF).
+* text=auto eol=lf
+
+# Shell scripts run inside Linux containers — keep LF endings even on Windows.
+*.sh   text eol=lf
+*.js   text eol=lf
+*.json text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+mvnw   text eol=lf
+*.cmd  text eol=crlf

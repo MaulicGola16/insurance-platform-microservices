@@ -1,0 +1,14 @@
+.venv
+tests
+keys
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+coverage.xml
+.env
+.env.*
+!.env.example
+*.pem
+*.md

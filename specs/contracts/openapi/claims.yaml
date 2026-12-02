@@ -1,0 +1,191 @@
+openapi: 3.0.3
+info:
+  title: claims-service API (optional)
+  version: 1.0.0
+  description: |
+    File claims against ACTIVE policies, upload documents, track status, admin decisions.
+    Lifecycle: SUBMITTED → UNDER_REVIEW → APPROVED | REJECTED; APPROVED → PAID.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8003
+    description: direct (local debugging only)
+tags:
+  - name: claims
+  - name: admin
+security:
+  - bearerAuth: []
+
+paths:
+  /claims:
+    post:
+      tags: [claims]
+      summary: File a claim (policy owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClaimRequest' }
+      responses:
+        '201': { description: Created (SUBMITTED), content: { application/json: { schema: { $ref: '#/components/schemas/Claim' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Policy not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'Policy not ACTIVE, incident outside policy period, or amount > sum insured (codes POLICY_NOT_ACTIVE, INCIDENT_OUT_OF_PERIOD, AMOUNT_EXCEEDS_COVER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    get:
+      tags: [claims]
+      summary: List claims — CUSTOMER own; AGENT assigned customers; ADMIN all
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ClaimStatus' } }
+        - { name: policyId, in: query, schema: { type: string, format: uuid } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Claim' } }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+
+  /claims/{claimId}:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+    get:
+      tags: [claims]
+      summary: Get a claim with documents
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Claim' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /claims/{claimId}/documents:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+    post:
+      tags: [claims]
+      summary: Upload a document (owner; PDF/JPEG/PNG ≤ 10 MB; ≤ 5 per claim; only while SUBMITTED or UNDER_REVIEW)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Uploaded, content: { application/json: { schema: { $ref: '#/components/schemas/ClaimDocument' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { description: File too large (code FILE_TOO_LARGE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Unsupported type, checked by magic bytes not extension (code UNSUPPORTED_MEDIA_TYPE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'Document limit reached or claim closed (codes TOO_MANY_DOCUMENTS, CLAIM_CLOSED)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /claims/{claimId}/documents/{documentId}:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+      - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [claims]
+      summary: Download a document
+      responses:
+        '200':
+          description: File, served with its stored content type and Content-Disposition attachment
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /claims/{claimId}/status:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+    patch:
+      tags: [admin]
+      summary: Move claim through its lifecycle (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [UNDER_REVIEW, APPROVED, REJECTED, PAID] }
+                approvedAmount: { $ref: '#/components/schemas/Money' }
+                reason: { type: string, maxLength: 1000, description: required for APPROVED and REJECTED }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Claim' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Invalid transition (code INVALID_STATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'approvedAmount or reason missing (DECISION_INCOMPLETE); approvedAmount > remaining sum insured (AMOUNT_EXCEEDS_COVER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ClaimId: { name: claimId, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    BadRequest: { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Not owner / ADMIN required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Money: { type: integer, format: int64, minimum: 1, description: Amount in paise }
+    ClaimStatus: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PAID] }
+    ClaimRequest:
+      type: object
+      required: [policyId, incidentDate, claimedAmount, description]
+      properties:
+        policyId: { type: string, format: uuid }
+        incidentDate: { type: string, format: date }
+        claimedAmount: { $ref: '#/components/schemas/Money' }
+        description: { type: string, minLength: 10, maxLength: 5000 }
+    ClaimDocument:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        fileName: { type: string }
+        contentType: { type: string, enum: [application/pdf, image/jpeg, image/png] }
+        sizeBytes: { type: integer, maximum: 10485760 }
+        uploadedAt: { type: string, format: date-time }
+    Claim:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        claimNumber: { type: string, example: CLM-2026-000042 }
+        policyId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        incidentDate: { type: string, format: date }
+        claimedAmount: { $ref: '#/components/schemas/Money' }
+        approvedAmount: { type: integer, format: int64, nullable: true }
+        currency: { type: string, example: INR }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/ClaimStatus' }
+        decisionReason: { type: string, nullable: true }
+        decidedBy: { type: string, format: uuid, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        documents: { type: array, items: { $ref: '#/components/schemas/ClaimDocument' } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

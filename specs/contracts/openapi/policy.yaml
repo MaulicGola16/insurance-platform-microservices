@@ -1,0 +1,206 @@
+openapi: 3.0.3
+info:
+  title: policy-service API
+  version: 1.0.0
+  description: |
+    Buy policy from a quote, issue policy document, renewals, cancellation, status.
+    State machine: PENDING_PAYMENT → ACTIVE → EXPIRED; PENDING_PAYMENT|ACTIVE → CANCELLED.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8081
+    description: direct (local debugging only)
+tags:
+  - name: policies
+  - name: internal
+security:
+  - bearerAuth: []
+
+paths:
+  /policies:
+    post:
+      tags: [policies]
+      summary: Buy a policy from a quote (CUSTOMER, or AGENT for an assigned customer)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseRequest' }
+      responses:
+        '201': { description: Created in PENDING_PAYMENT, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Quote not found or expired (code QUOTE_EXPIRED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Quote already used (code QUOTE_USED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: quote-service unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    get:
+      tags: [policies]
+      summary: List policies — CUSTOMER own; AGENT assigned customers; ADMIN all
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/PolicyStatus' } }
+        - { name: customerId, in: query, schema: { type: string, format: uuid }, description: AGENT/ADMIN filter }
+        - { name: productType, in: query, schema: { type: string, enum: [HEALTH, MOTOR, LIFE] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Policy' } }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /policies/{policyId}:
+    parameters:
+      - { $ref: '#/components/parameters/PolicyId' }
+    get:
+      tags: [policies]
+      summary: Get a policy (owner, assigned agent, or ADMIN)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /policies/{policyId}/document:
+    parameters:
+      - { $ref: '#/components/parameters/PolicyId' }
+    get:
+      tags: [policies]
+      summary: Download the policy PDF (ACTIVE or EXPIRED only)
+      responses:
+        '200': { description: PDF, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Not yet issued (code DOCUMENT_NOT_READY), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /policies/{policyId}/renew:
+    parameters:
+      - { $ref: '#/components/parameters/PolicyId' }
+    post:
+      tags: [policies]
+      summary: Renew — creates a new PENDING_PAYMENT policy linked via previousPolicyId
+      description: Allowed from endDate − 30 days to endDate + 15 days. Premium recalculated from a fresh quote.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quoteId]
+              properties:
+                quoteId: { type: string, format: uuid, description: quote for the same plan }
+      responses:
+        '201': { description: Renewal created, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: 'Outside renewal window / plan mismatch (codes NOT_RENEWABLE, PLAN_MISMATCH)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /policies/{policyId}/cancel:
+    parameters:
+      - { $ref: '#/components/parameters/PolicyId' }
+    post:
+      tags: [policies]
+      summary: Cancel (owner or ADMIN). ACTIVE cancellations trigger a pro-rata refund via PolicyCancelled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200': { description: Cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Invalid state transition (code INVALID_STATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /internal/policies/{policyId}:
+    parameters:
+      - { $ref: '#/components/parameters/PolicyId' }
+    get:
+      tags: [internal]
+      summary: Authoritative policy data for payment/claims services (SERVICE token). Not routed by gateway.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    PolicyId: { name: policyId, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    BadRequest: { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: Missing/invalid token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Not owner / not assigned / wrong role, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Money: { type: integer, format: int64, minimum: 0, description: Amount in paise }
+    PolicyStatus: { type: string, enum: [PENDING_PAYMENT, ACTIVE, EXPIRED, CANCELLED] }
+    PurchaseRequest:
+      type: object
+      required: [quoteId]
+      properties:
+        quoteId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid, description: AGENT only — buy on behalf of an assigned customer }
+        nominee:
+          type: object
+          description: Required for LIFE products
+          properties:
+            name: { type: string }
+            relationship: { type: string }
+    Policy:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        policyNumber: { type: string, nullable: true, example: POL-HEALTH-2026-000123 }
+        customerId: { type: string, format: uuid }
+        agentId: { type: string, format: uuid, nullable: true }
+        quoteId: { type: string, format: uuid }
+        productType: { type: string, enum: [HEALTH, MOTOR, LIFE] }
+        productId: { type: string }
+        planId: { type: string, format: uuid }
+        planName: { type: string }
+        sumInsured: { $ref: '#/components/schemas/Money' }
+        premiumAmount: { $ref: '#/components/schemas/Money' }
+        currency: { type: string, example: INR }
+        termMonths: { type: integer }
+        startDate: { type: string, format: date, nullable: true }
+        endDate: { type: string, format: date, nullable: true }
+        status: { $ref: '#/components/schemas/PolicyStatus' }
+        previousPolicyId: { type: string, format: uuid, nullable: true }
+        documentUrl: { type: string, nullable: true }
+        paymentDueBy: { type: string, format: date-time, nullable: true, description: createdAt + 24h while PENDING_PAYMENT }
+        nominee:
+          type: object
+          nullable: true
+          description: LIFE products only
+          properties:
+            name: { type: string }
+            relationship: { type: string }
+        cancellationReason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

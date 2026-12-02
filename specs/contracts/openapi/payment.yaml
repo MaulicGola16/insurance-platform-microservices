@@ -1,0 +1,170 @@
+openapi: 3.0.3
+info:
+  title: payment-service API
+  version: 1.0.0
+  description: |
+    Premium payments and refunds through a gateway adapter (mock gateway locally).
+    The amount is always read from policy-service, never accepted from the client.
+    Raw card data never reaches this service — the frontend sends a gateway token.
+    Mock tokens: tok_mock_success → SUCCEEDED, tok_mock_fail → FAILED.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8082
+    description: direct (local debugging only)
+tags:
+  - name: payments
+  - name: refunds
+security:
+  - bearerAuth: []
+
+paths:
+  /payments:
+    post:
+      tags: [payments]
+      summary: Pay the premium for a PENDING_PAYMENT policy (owner)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentRequest' }
+      responses:
+        '201': { description: Processed (check status SUCCEEDED/FAILED), content: { application/json: { schema: { $ref: '#/components/schemas/Payment' } } } }
+        '200': { description: Replay of an earlier request with the same Idempotency-Key, content: { application/json: { schema: { $ref: '#/components/schemas/Payment' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Policy not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Policy not payable or already paid (codes POLICY_NOT_PAYABLE, ALREADY_PAID); or Idempotency-Key reused with a different body (IDEMPOTENCY_MISMATCH)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: policy-service or gateway unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    get:
+      tags: [payments]
+      summary: Payment history — CUSTOMER own; AGENT assigned customers; ADMIN all
+      parameters:
+        - { name: policyId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, SUCCEEDED, FAILED] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+
+  /payments/{paymentId}:
+    parameters:
+      - { $ref: '#/components/parameters/PaymentId' }
+    get:
+      tags: [payments]
+      summary: Get a payment (owner, assigned agent, ADMIN)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Payment' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /payments/{paymentId}/refunds:
+    parameters:
+      - { $ref: '#/components/parameters/PaymentId' }
+    get:
+      tags: [refunds]
+      summary: List refunds for a payment
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Refund' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [refunds]
+      summary: Issue a full or partial refund (ADMIN)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, reason]
+              properties:
+                amount: { $ref: '#/components/schemas/Money' }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '201': { description: Refund created, content: { application/json: { schema: { $ref: '#/components/schemas/Refund' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: 'Amount exceeds refundable balance or payment not SUCCEEDED (codes REFUND_EXCEEDS_BALANCE, NOT_REFUNDABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    PaymentId: { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated UUID; same key + same body within 24h returns the original result
+      schema: { type: string, format: uuid }
+  responses:
+    BadRequest: { description: Validation error / missing Idempotency-Key, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Not owner / wrong role, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Money: { type: integer, format: int64, minimum: 1, description: Amount in paise }
+    PaymentRequest:
+      type: object
+      required: [policyId, method, paymentToken]
+      properties:
+        policyId: { type: string, format: uuid }
+        method: { type: string, enum: [CARD, UPI, NETBANKING] }
+        paymentToken: { type: string, example: tok_mock_success, description: Token from the (mock) gateway checkout — never a card number }
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        policyId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        currency: { type: string, example: INR }
+        method: { type: string, enum: [CARD, UPI, NETBANKING] }
+        status: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
+        gatewayRef: { type: string, nullable: true }
+        failureReason: { type: string, nullable: true }
+        refundedAmount: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Refund:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        paymentId: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Money' }
+        reason: { type: string }
+        status: { type: string, enum: [PENDING, PROCESSED, FAILED] }
+        initiatedBy: { type: string, description: user id or SYSTEM }
+        createdAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

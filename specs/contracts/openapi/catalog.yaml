@@ -1,0 +1,288 @@
+openapi: 3.0.3
+info:
+  title: catalog-service API
+  version: 1.0.0
+  description: |
+    Insurance products (HEALTH, MOTOR, LIFE), plans, coverage and premium rules.
+    GET endpoints are public; writes require ADMIN. Via gateway at /api/catalog/**.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:3002
+    description: direct (local debugging only)
+tags:
+  - name: public
+  - name: admin
+security:
+  - bearerAuth: []
+
+paths:
+  /catalog/products:
+    get:
+      tags: [public]
+      summary: List active products (ADMIN may pass includeInactive=true)
+      security: []
+      parameters:
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/ProductType' } }
+        - { name: includeInactive, in: query, schema: { type: boolean, default: false } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ProductSummary' } }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total: { type: integer }
+    post:
+      tags: [admin]
+      summary: Create a product (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Product code exists, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /catalog/products/{productId}:
+    parameters:
+      - { $ref: '#/components/parameters/ProductId' }
+    get:
+      tags: [public]
+      summary: Product with its active plans
+      security: []
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [admin]
+      summary: Update product details (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /catalog/products/{productId}/status:
+    parameters:
+      - { $ref: '#/components/parameters/ProductId' }
+    patch:
+      tags: [admin]
+      summary: Activate / deactivate a product (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [active], properties: { active: { type: boolean } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /catalog/products/{productId}/plans:
+    parameters:
+      - { $ref: '#/components/parameters/ProductId' }
+    post:
+      tags: [admin]
+      summary: Add a plan to a product (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanInput' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Plan' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /catalog/plans/{planId}:
+    parameters:
+      - { $ref: '#/components/parameters/PlanId' }
+    get:
+      tags: [public]
+      summary: Plan details incl. premium rule and add-ons (used by quote-service)
+      security: []
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PlanDetail' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [admin]
+      summary: Update plan (ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanInput' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Plan' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /catalog/plans/{planId}/premium-rule:
+    parameters:
+      - { $ref: '#/components/parameters/PlanId' }
+    put:
+      tags: [admin]
+      summary: Replace the plan's premium rule (ADMIN). Increments rule version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PremiumRuleInput' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PremiumRule' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: Overlapping or empty bands (code INVALID_BANDS), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    ProductId: { name: productId, in: path, required: true, schema: { type: string } }
+    PlanId: { name: planId, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    BadRequest: { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: ADMIN role required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found or inactive, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    ProductType: { type: string, enum: [HEALTH, MOTOR, LIFE] }
+    Money:
+      type: integer
+      format: int64
+      minimum: 0
+      description: Amount in paise (INR minor unit)
+    ProductInput:
+      type: object
+      required: [code, type, name]
+      properties:
+        code: { type: string, pattern: '^[A-Z0-9-]{3,40}$', example: HEALTH-SECURE }
+        type: { $ref: '#/components/schemas/ProductType' }
+        name: { type: string, example: Health Secure }
+        description: { type: string }
+    ProductSummary:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string }
+        type: { $ref: '#/components/schemas/ProductType' }
+        name: { type: string }
+        description: { type: string }
+        active: { type: boolean }
+        planCount: { type: integer }
+        startingPremium: { $ref: '#/components/schemas/Money' }
+    Product:
+      allOf:
+        - $ref: '#/components/schemas/ProductSummary'
+        - type: object
+          properties:
+            plans: { type: array, items: { $ref: '#/components/schemas/Plan' } }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    Coverage:
+      type: object
+      required: [name, limit]
+      properties:
+        name: { type: string, example: Hospitalisation }
+        limit: { $ref: '#/components/schemas/Money' }
+        description: { type: string }
+    AddOn:
+      type: object
+      required: [code, name, pricePaise]
+      properties:
+        code: { type: string, example: ROOM_RENT_WAIVER }
+        name: { type: string }
+        pricePaise: { $ref: '#/components/schemas/Money' }
+        description: { type: string }
+    PlanInput:
+      type: object
+      required: [name, coverage, sumInsuredOptions, termOptionsMonths, premiumRule]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        active: { type: boolean, default: true }
+        coverage: { type: array, items: { $ref: '#/components/schemas/Coverage' } }
+        exclusions: { type: array, items: { type: string } }
+        sumInsuredOptions: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Money' } }
+        termOptionsMonths: { type: array, minItems: 1, items: { type: integer, enum: [12, 24, 36] } }
+        addOns: { type: array, items: { $ref: '#/components/schemas/AddOn' } }
+        premiumRule: { $ref: '#/components/schemas/PremiumRuleInput' }
+    Plan:
+      type: object
+      properties:
+        planId: { type: string, format: uuid }
+        productId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        active: { type: boolean }
+        coverage: { type: array, items: { $ref: '#/components/schemas/Coverage' } }
+        exclusions: { type: array, items: { type: string } }
+        sumInsuredOptions: { type: array, items: { $ref: '#/components/schemas/Money' } }
+        termOptionsMonths: { type: array, items: { type: integer } }
+        addOns: { type: array, items: { $ref: '#/components/schemas/AddOn' } }
+    PlanDetail:
+      allOf:
+        - $ref: '#/components/schemas/Plan'
+        - type: object
+          properties:
+            productType: { $ref: '#/components/schemas/ProductType' }
+            premiumRule: { $ref: '#/components/schemas/PremiumRule' }
+    Band:
+      type: object
+      required: [min, max, factor]
+      properties:
+        min: { type: integer, description: inclusive (years) }
+        max: { type: integer, description: inclusive (years) }
+        factor: { type: number, minimum: 0.1, maximum: 10 }
+    SumInsuredBand:
+      type: object
+      required: [minPaise, maxPaise, factor]
+      properties:
+        minPaise: { $ref: '#/components/schemas/Money' }
+        maxPaise: { $ref: '#/components/schemas/Money' }
+        factor: { type: number, minimum: 0.1, maximum: 10 }
+    PremiumRuleInput:
+      type: object
+      required: [baseRatePerLakh, riskFactorBasis, riskBands, sumInsuredBands]
+      properties:
+        baseRatePerLakh: { $ref: '#/components/schemas/Money' }
+        riskFactorBasis: { type: string, enum: [AGE, VEHICLE_AGE] }
+        riskBands: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Band' } }
+        sumInsuredBands: { type: array, minItems: 1, items: { $ref: '#/components/schemas/SumInsuredBand' } }
+        taxRate: { type: number, minimum: 0, maximum: 1, default: 0.18 }
+    PremiumRule:
+      allOf:
+        - $ref: '#/components/schemas/PremiumRuleInput'
+        - type: object
+          properties:
+            version: { type: integer }
+            effectiveFrom: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

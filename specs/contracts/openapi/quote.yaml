@@ -1,0 +1,201 @@
+openapi: 3.0.3
+info:
+  title: quote-service API
+  version: 1.0.0
+  description: |
+    Premium calculation, comparison and saved quotes.
+    POST /quotes works anonymously or authenticated; everything else requires a JWT.
+    Premium = (baseRatePerLakh × sumInsured/1,00,000 × riskFactor × sumInsuredFactor + Σ add-ons) × termMonths/12, plus tax.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8001
+    description: direct (local debugging only)
+tags:
+  - name: quotes
+  - name: internal
+security:
+  - bearerAuth: []
+
+paths:
+  /quotes:
+    post:
+      tags: [quotes]
+      summary: Calculate a quote (anonymous allowed). Stored in Redis for 30 minutes.
+      security: [{}, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuoteRequest' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { description: AGENT quoting for a customer not assigned to them, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Plan not found or inactive (code PLAN_NOT_AVAILABLE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'Inputs not insurable / not in plan options (codes NOT_INSURABLE, INVALID_SUM_INSURED, INVALID_TERM, UNKNOWN_ADDON)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: catalog-service unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    get:
+      tags: [quotes]
+      summary: List my saved quotes (CUSTOMER) or a customer's saved quotes (AGENT/ADMIN with customerId)
+      parameters:
+        - { name: customerId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/Quote' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /quotes/{quoteId}:
+    parameters:
+      - { $ref: '#/components/parameters/QuoteId' }
+    get:
+      tags: [quotes]
+      summary: Get a quote. Anonymous quotes are readable by anyone holding the id until expiry.
+      security: [{}, { bearerAuth: [] }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Not found or expired, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      tags: [quotes]
+      summary: Delete a saved quote (owner)
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /quotes/{quoteId}/save:
+    parameters:
+      - { $ref: '#/components/parameters/QuoteId' }
+    post:
+      tags: [quotes]
+      summary: Save quote for 30 days (moves Redis → PostgreSQL; binds anonymous quote to caller)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Not found or expired, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Already used (code QUOTE_USED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /quotes/compare:
+    post:
+      tags: [quotes]
+      summary: Compare 2–3 quotes side by side
+      security: [{}, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quoteIds]
+              properties:
+                quoteIds: { type: array, minItems: 2, maxItems: 3, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quotes: { type: array, items: { $ref: '#/components/schemas/Quote' } }
+                  cheapestQuoteId: { type: string, format: uuid }
+                  highestSumInsuredQuoteId: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/quotes/{quoteId}/consume:
+    parameters:
+      - { $ref: '#/components/parameters/QuoteId' }
+    post:
+      tags: [internal]
+      summary: |
+        Atomically validate and mark a quote USED for a purchase (policy-service only, SERVICE token).
+        Not routed by gateway.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId]
+              properties:
+                customerId: { type: string, format: uuid, description: buyer; anonymous quote is bound to them }
+      responses:
+        '200': { description: Quote locked for purchase, content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } } }
+        '403': { description: Quote belongs to another customer, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Not found or expired (code QUOTE_EXPIRED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Already used (code QUOTE_USED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    QuoteId: { name: quoteId, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    BadRequest: { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: Missing/invalid token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Not owner / not assigned, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Money: { type: integer, format: int64, minimum: 0, description: Amount in paise }
+    QuoteRequest:
+      type: object
+      required: [planId, sumInsured, termMonths]
+      properties:
+        planId: { type: string, format: uuid }
+        sumInsured: { $ref: '#/components/schemas/Money' }
+        termMonths: { type: integer, enum: [12, 24, 36] }
+        age: { type: integer, minimum: 0, maximum: 100, description: required when plan riskFactorBasis = AGE }
+        vehicleAgeYears: { type: integer, minimum: 0, maximum: 30, description: required when riskFactorBasis = VEHICLE_AGE }
+        addOns: { type: array, items: { type: string }, description: add-on codes }
+        customerId: { type: string, format: uuid, description: AGENT only — quote on behalf of assigned customer }
+    PremiumBreakdown:
+      type: object
+      properties:
+        basePremium: { $ref: '#/components/schemas/Money' }
+        riskFactor: { type: number, example: 1.3 }
+        sumInsuredFactor: { type: number, example: 0.95 }
+        addOnsTotal: { $ref: '#/components/schemas/Money' }
+        termMultiplier: { type: number, example: 1 }
+        subtotal: { $ref: '#/components/schemas/Money' }
+        taxRate: { type: number, example: 0.18 }
+        tax: { $ref: '#/components/schemas/Money' }
+        total: { $ref: '#/components/schemas/Money' }
+    Quote:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid, nullable: true }
+        createdByAgentId: { type: string, format: uuid, nullable: true }
+        productId: { type: string }
+        productType: { type: string, enum: [HEALTH, MOTOR, LIFE] }
+        planId: { type: string, format: uuid }
+        planName: { type: string }
+        premiumRuleVersion: { type: integer }
+        inputs: { $ref: '#/components/schemas/QuoteRequest' }
+        breakdown: { $ref: '#/components/schemas/PremiumBreakdown' }
+        totalPremium: { $ref: '#/components/schemas/Money' }
+        currency: { type: string, example: INR }
+        status: { type: string, enum: [ACTIVE, SAVED, USED, EXPIRED] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+        correlationId: { type: string }

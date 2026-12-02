@@ -1,0 +1,364 @@
+asyncapi: 2.6.0
+info:
+  title: Insurance Platform Events
+  version: 1.0.0
+  description: |
+    All domain events on RabbitMQ topic exchange `insurance.events` (see ADR-0003).
+    Every message uses the Envelope; `data` differs per event. Delivery is at-least-once —
+    consumers MUST dedupe on `eventId`. Money in paise, timestamps UTC ISO-8601.
+
+servers:
+  local:
+    url: localhost:5672
+    protocol: amqp
+    description: RabbitMQ from infra/docker-compose.yml
+
+defaultContentType: application/json
+
+channels:
+  policy.purchased:
+    description: A policy was created from a quote and awaits payment.
+    publish:
+      operationId: publishPolicyPurchased
+      summary: Producer — policy-service
+      message: { $ref: '#/components/messages/PolicyPurchased' }
+    subscribe:
+      operationId: onPolicyPurchased
+      summary: Consumers — notification-service
+      message: { $ref: '#/components/messages/PolicyPurchased' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  policy.issued:
+    description: Policy activated after payment; policy number and document issued.
+    publish:
+      operationId: publishPolicyIssued
+      summary: Producer — policy-service
+      message: { $ref: '#/components/messages/PolicyIssued' }
+    subscribe:
+      operationId: onPolicyIssued
+      summary: Consumers — notification-service
+      message: { $ref: '#/components/messages/PolicyIssued' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  policy.cancelled:
+    description: Policy cancelled (by user/admin or unpaid timeout). refundAmount > 0 triggers a refund.
+    publish:
+      operationId: publishPolicyCancelled
+      summary: Producer — policy-service
+      message: { $ref: '#/components/messages/PolicyCancelled' }
+    subscribe:
+      operationId: onPolicyCancelled
+      summary: Consumers — payment-service (pro-rata refund), notification-service
+      message: { $ref: '#/components/messages/PolicyCancelled' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  policy.renewal_due:
+    description: Daily scheduler — policy expires in 30, 7 or 1 days.
+    publish:
+      operationId: publishPolicyRenewalDue
+      summary: Producer — policy-service (scheduler)
+      message: { $ref: '#/components/messages/PolicyRenewalDue' }
+    subscribe:
+      operationId: onPolicyRenewalDue
+      summary: Consumers — notification-service
+      message: { $ref: '#/components/messages/PolicyRenewalDue' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  payment.succeeded:
+    description: Premium payment captured.
+    publish:
+      operationId: publishPaymentSucceeded
+      summary: Producer — payment-service
+      message: { $ref: '#/components/messages/PaymentSucceeded' }
+    subscribe:
+      operationId: onPaymentSucceeded
+      summary: Consumers — policy-service (activate), notification-service
+      message: { $ref: '#/components/messages/PaymentSucceeded' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  payment.failed:
+    description: Premium payment declined or errored.
+    publish:
+      operationId: publishPaymentFailed
+      summary: Producer — payment-service
+      message: { $ref: '#/components/messages/PaymentFailed' }
+    subscribe:
+      operationId: onPaymentFailed
+      summary: Consumers — policy-service (count failures), notification-service
+      message: { $ref: '#/components/messages/PaymentFailed' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  payment.refund_processed:
+    description: A refund completed.
+    publish:
+      operationId: publishRefundProcessed
+      summary: Producer — payment-service
+      message: { $ref: '#/components/messages/RefundProcessed' }
+    subscribe:
+      operationId: onRefundProcessed
+      summary: Consumers — policy-service (record), notification-service
+      message: { $ref: '#/components/messages/RefundProcessed' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  claim.filed:
+    description: Customer filed a claim.
+    publish:
+      operationId: publishClaimFiled
+      summary: Producer — claims-service
+      message: { $ref: '#/components/messages/ClaimFiled' }
+    subscribe:
+      operationId: onClaimFiled
+      summary: Consumers — notification-service
+      message: { $ref: '#/components/messages/ClaimFiled' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+  claim.status_changed:
+    description: Claim moved to a new status.
+    publish:
+      operationId: publishClaimStatusChanged
+      summary: Producer — claims-service
+      message: { $ref: '#/components/messages/ClaimStatusChanged' }
+    subscribe:
+      operationId: onClaimStatusChanged
+      summary: Consumers — notification-service; payment-service (APPROVED → payout, v2)
+      message: { $ref: '#/components/messages/ClaimStatusChanged' }
+    bindings: { amqp: { $ref: '#/components/channelBindings/topic' } }
+
+components:
+  channelBindings:
+    topic:
+      amqp:
+        is: routingKey
+        exchange:
+          name: insurance.events
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: /
+
+  messageTraits:
+    envelope:
+      headers:
+        type: object
+        properties:
+          correlationId: { type: string, description: Copied from X-Correlation-Id }
+      bindings:
+        amqp:
+          contentEncoding: utf-8
+          deliveryMode: 2
+
+  messages:
+    PolicyPurchased:
+      name: PolicyPurchased
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: PolicyPurchased }
+              data:
+                type: object
+                required: [policyId, customerId, quoteId, planId, premiumAmount, currency, paymentDueBy]
+                properties:
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  agentId: { $ref: '#/components/schemas/NullableUuid' }
+                  quoteId: { $ref: '#/components/schemas/Uuid' }
+                  productType: { $ref: '#/components/schemas/ProductType' }
+                  planId: { $ref: '#/components/schemas/Uuid' }
+                  planName: { type: string }
+                  sumInsured: { $ref: '#/components/schemas/Money' }
+                  premiumAmount: { $ref: '#/components/schemas/Money' }
+                  currency: { type: string, example: INR }
+                  paymentDueBy: { type: string, format: date-time }
+
+    PolicyIssued:
+      name: PolicyIssued
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: PolicyIssued }
+              data:
+                type: object
+                required: [policyId, policyNumber, customerId, startDate, endDate]
+                properties:
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  policyNumber: { type: string, example: POL-HEALTH-2026-000123 }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  productType: { $ref: '#/components/schemas/ProductType' }
+                  planName: { type: string }
+                  sumInsured: { $ref: '#/components/schemas/Money' }
+                  premiumAmount: { $ref: '#/components/schemas/Money' }
+                  startDate: { type: string, format: date }
+                  endDate: { type: string, format: date }
+                  documentUrl: { type: string }
+                  previousPolicyId: { $ref: '#/components/schemas/NullableUuid' }
+
+    PolicyCancelled:
+      name: PolicyCancelled
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: PolicyCancelled }
+              data:
+                type: object
+                required: [policyId, customerId, previousStatus, reason, refundAmount]
+                properties:
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  policyNumber: { type: string, nullable: true }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  previousStatus: { type: string, enum: [PENDING_PAYMENT, ACTIVE] }
+                  reason: { type: string, enum: [CUSTOMER_REQUEST, ADMIN, UNPAID_TIMEOUT, PAYMENT_FAILED] }
+                  refundAmount: { type: integer, format: int64, minimum: 0, description: pro-rata, 0 if none }
+                  cancelledBy: { type: string, description: user id or SYSTEM }
+
+    PolicyRenewalDue:
+      name: PolicyRenewalDue
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: PolicyRenewalDue }
+              data:
+                type: object
+                required: [policyId, policyNumber, customerId, endDate, daysUntilExpiry]
+                properties:
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  policyNumber: { type: string }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  planName: { type: string }
+                  endDate: { type: string, format: date }
+                  daysUntilExpiry: { type: integer, enum: [30, 7, 1] }
+
+    PaymentSucceeded:
+      name: PaymentSucceeded
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: PaymentSucceeded }
+              data:
+                type: object
+                required: [paymentId, policyId, customerId, amount, currency, paidAt]
+                properties:
+                  paymentId: { $ref: '#/components/schemas/Uuid' }
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  currency: { type: string }
+                  method: { type: string, enum: [CARD, UPI, NETBANKING] }
+                  gatewayRef: { type: string }
+                  paidAt: { type: string, format: date-time }
+
+    PaymentFailed:
+      name: PaymentFailed
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: PaymentFailed }
+              data:
+                type: object
+                required: [paymentId, policyId, customerId, amount, failureReason]
+                properties:
+                  paymentId: { $ref: '#/components/schemas/Uuid' }
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  currency: { type: string }
+                  failureReason: { type: string, example: CARD_DECLINED }
+                  attemptNumber: { type: integer }
+
+    RefundProcessed:
+      name: RefundProcessed
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: RefundProcessed }
+              data:
+                type: object
+                required: [refundId, paymentId, policyId, customerId, amount]
+                properties:
+                  refundId: { $ref: '#/components/schemas/Uuid' }
+                  paymentId: { $ref: '#/components/schemas/Uuid' }
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  currency: { type: string }
+                  reason: { type: string }
+
+    ClaimFiled:
+      name: ClaimFiled
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: ClaimFiled }
+              data:
+                type: object
+                required: [claimId, claimNumber, policyId, customerId, claimedAmount]
+                properties:
+                  claimId: { $ref: '#/components/schemas/Uuid' }
+                  claimNumber: { type: string }
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  claimedAmount: { $ref: '#/components/schemas/Money' }
+                  incidentDate: { type: string, format: date }
+
+    ClaimStatusChanged:
+      name: ClaimStatusChanged
+      traits: [{ $ref: '#/components/messageTraits/envelope' }]
+      payload:
+        allOf:
+          - $ref: '#/components/schemas/Envelope'
+          - type: object
+            properties:
+              eventType: { const: ClaimStatusChanged }
+              data:
+                type: object
+                required: [claimId, claimNumber, policyId, customerId, fromStatus, toStatus]
+                properties:
+                  claimId: { $ref: '#/components/schemas/Uuid' }
+                  claimNumber: { type: string }
+                  policyId: { $ref: '#/components/schemas/Uuid' }
+                  customerId: { $ref: '#/components/schemas/Uuid' }
+                  fromStatus: { $ref: '#/components/schemas/ClaimStatus' }
+                  toStatus: { $ref: '#/components/schemas/ClaimStatus' }
+                  approvedAmount: { type: integer, format: int64, nullable: true }
+                  reason: { type: string, nullable: true }
+
+  schemas:
+    Envelope:
+      type: object
+      required: [eventId, eventType, eventVersion, occurredAt, producer, data]
+      properties:
+        eventId: { $ref: '#/components/schemas/Uuid' }
+        eventType: { type: string }
+        eventVersion: { type: integer, minimum: 1, default: 1 }
+        occurredAt: { type: string, format: date-time }
+        producer: { type: string, enum: [policy-service, payment-service, claims-service] }
+        correlationId: { type: string }
+        data: { type: object }
+    Uuid: { type: string, format: uuid }
+    NullableUuid: { type: [string, 'null'], format: uuid }
+    Money: { type: integer, format: int64, minimum: 0, description: Amount in paise }
+    ProductType: { type: string, enum: [HEALTH, MOTOR, LIFE] }
+    ClaimStatus: { type: string, enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PAID] }
