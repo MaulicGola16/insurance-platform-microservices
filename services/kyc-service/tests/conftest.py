@@ -123,7 +123,7 @@ async def ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> 
     async with engine.begin() as conn:
         await conn.execute(text("TRUNCATE guardrail_event, kyc_check, kyc_document, kyc_profile CASCADE"))
     settings = Settings(
-        database_url=database_url, log_level="WARNING", kyc_id_pepper="test-pepper",
+        database_url=database_url, log_level="WARNING", kyc_id_pepper="test-pepper", rag_service_url="",
         document_storage_path=str(tmp_path / "docs"),
     )
     c: Any = Ctx()

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     auth_jwks_url: str = "http://auth-service:3001/.well-known/jwks.json"
     jwt_issuer: str = "insurance-auth"
     jwt_audience: str = "insurance-platform"
+    rag_service_url: str = "http://rag-service:8004"  # KYC guidelines (RAG); empty -> none
+    service_http_timeout_seconds: float = Field(5.0, gt=0, le=60)
     kyc_id_pepper: str = Field("", repr=False)  # HMAC key for ID numbers (ADR-0008)
     # KYC documents: Azure Blob Storage when AZURE_STORAGE_ACCOUNT_NAME is set, else this local directory
     document_storage_path: str = "/data/kyc-documents"

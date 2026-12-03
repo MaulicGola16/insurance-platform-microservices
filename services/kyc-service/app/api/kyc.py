@@ -44,6 +44,10 @@ def _iso(v: datetime | None) -> str | None:
     return v.astimezone(UTC).isoformat().replace("+00:00", "Z") if v else None
 
 
+def _bearer(request: Request) -> str:
+    return request.headers.get("authorization", "")[7:].strip()
+
+
 def _sessions(request: Request) -> async_sessionmaker[Any]:
     return request.app.state.sessions
 
@@ -122,6 +126,7 @@ def check_view(c: KycCheckRow | None, now: datetime) -> dict[str, Any] | None:
         "confidence": c.confidence, "confidenceBand": details.get("confidenceBand") or _band(c.confidence),
         "summary": c.summary, "model": c.model, "error": c.error,
         "findings": details.get("findings", []),
+        "guidelines": details.get("guidelines", []),
         "redFlags": [f if isinstance(f, dict) else {"severity": "MEDIUM", "text": str(f)}
                      for f in details.get("redFlags", [])],
         "createdAt": _iso(c.created_at), "completedAt": _iso(c.completed_at),
@@ -308,7 +313,7 @@ async def submit_my_kyc(request: Request, me: Customer) -> dict[str, Any]:
         check = KycCheckRow(id=uuid.uuid4(), customer_id=cid, status="PENDING", document_ids=[], created_at=now)
         s.add(check)
     runner: VerificationRunner = request.app.state.verification
-    await runner.start(check.id)
+    await runner.start(check.id, _bearer(request))
     p2, docs, c = await _load(_sessions(request), cid)
     return customer_view(p2, docs, c)
 
@@ -386,7 +391,7 @@ async def rerun_check(request: Request, _admin: Admin, customer_id: uuid.UUID) -
         check = KycCheckRow(id=uuid.uuid4(), customer_id=customer_id, status="PENDING", document_ids=[],
                             created_at=now)
         s.add(check)
-    await request.app.state.verification.start(check.id)
+    await request.app.state.verification.start(check.id, _bearer(request))
     p2, docs, c = await _load(_sessions(request), customer_id)
     assert p2 is not None
     return admin_view(p2, docs, c, _now())

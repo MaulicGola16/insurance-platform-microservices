@@ -14,6 +14,7 @@ type KycCheck = {
   id: string; status: 'PENDING' | 'COMPLETED' | 'FAILED'; recommendation: 'VERIFY' | 'REJECT' | 'NEEDS_MORE_INFO' | null;
   confidenceBand: 'LOW' | 'MEDIUM' | 'HIGH' | null; summary: string | null; model: string | null; error: string | null;
   findings: Finding[]; redFlags: { severity: 'HIGH' | 'MEDIUM' | 'LOW'; text: string }[]; completedAt: string | null;
+  guidelines?: { ref: string; title: string; excerpt: string }[];
 };
 type Doc = { id: string; docType: string; fileName: string; sizeBytes: number };
 export type Application = {
@@ -192,6 +193,11 @@ export function KycReviews({ apiBase, token, role, errorMessage }: Props) {
                     {f.concerns.length > 0 && <div className="concern">{f.concerns.join(' · ')}</div>}
                   </div>
                 ))}
+                {check.guidelines && check.guidelines.length > 0 && (
+                  <details><summary>KYC guidelines the AI applied ({check.guidelines.length})</summary>
+                    {check.guidelines.map((g) => <details key={g.ref} className="wording"><summary>{g.title} <small className="muted">{g.ref.toLowerCase()}</small></summary><p>{g.excerpt}</p></details>)}
+                  </details>
+                )}
                 {check.redFlags.length > 0 && <div><h4 className="mini-head">Risk flags</h4><ul className="flag-list">{check.redFlags.map((x) => <li key={x.text}><span className={`severity ${x.severity.toLowerCase()}`}>{x.severity.toLowerCase()}</span> {x.text}</li>)}</ul></div>}
               </>
             )}

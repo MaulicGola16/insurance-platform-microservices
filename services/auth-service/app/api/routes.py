@@ -16,6 +16,7 @@ from app.schemas.auth import (
     Role,
     ServiceTokenRequest,
     SignupRequest,
+    UpdateProfileRequest,
     UpdateStatusRequest,
 )
 
@@ -52,6 +53,11 @@ async def me(user: User, svc: Svc) -> dict[str, Any]:
     return await svc.me(user.sub)
 
 
+@router.patch("/auth/me")
+async def update_me(body: UpdateProfileRequest, user: User, svc: Svc) -> dict[str, Any]:
+    return await svc.update_me(user.sub, body)
+
+
 # ---------------------------------------------------------------- users
 @router.get("/auth/users")
 async def list_users(
@@ -76,7 +82,9 @@ async def get_user(user_id: UserId, caller: Staff, svc: Svc) -> dict[str, Any]:
 
 
 @router.patch("/auth/users/{user_id}")
-async def update_status(user_id: UserId, body: UpdateStatusRequest, caller: Admin, svc: Svc) -> dict[str, Any]:
+async def update_status(
+    user_id: UserId, body: UpdateStatusRequest, caller: Admin, svc: Svc
+) -> dict[str, Any]:
     return await svc.update_status(caller, user_id, body.status)
 
 

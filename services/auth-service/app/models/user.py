@@ -23,6 +23,11 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(100), nullable=False)
     phone: Mapped[str | None] = mapped_column(String(16))
     date_of_birth: Mapped[date | None] = mapped_column(Date)
+    address_line1: Mapped[str | None] = mapped_column(String(120))
+    address_line2: Mapped[str | None] = mapped_column(String(120))
+    city: Mapped[str | None] = mapped_column(String(60))
+    state: Mapped[str | None] = mapped_column(String(60))
+    pincode: Mapped[str | None] = mapped_column(String(6))
     role: Mapped[str] = mapped_column(USER_ROLE, nullable=False)
     assigned_agent_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="SET NULL")

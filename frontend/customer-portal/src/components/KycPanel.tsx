@@ -74,9 +74,13 @@ async function request<T>(url: string, token: string, init: RequestInit = {}): P
   return (response.status === 204 ? null : await response.json()) as T;
 }
 
-type Props = { apiBase: string; token: string; onStatus?: (status: KycStatus) => void };
+type Props = {
+  apiBase: string; token: string; onStatus?: (status: KycStatus) => void;
+  /** Prefill from the registration profile when KYC has no details yet. */
+  defaults?: { fullName?: string | null; dateOfBirth?: string | null };
+};
 
-export function KycPanel({ apiBase, token, onStatus }: Props) {
+export function KycPanel({ apiBase, token, onStatus, defaults }: Props) {
   const [kyc, setKyc] = useState<Kyc | null>(null);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -194,8 +198,8 @@ export function KycPanel({ apiBase, token, onStatus }: Props) {
 
       {kyc.editable && (
         <form className="kyc-form" onSubmit={saveDetails}>
-          <label>Full name (as on your ID)<input name="fullName" defaultValue={kyc.fullName || ''} required minLength={2} maxLength={100} /></label>
-          <label>Date of birth<input name="dateOfBirth" type="date" defaultValue={kyc.dateOfBirth || ''} required /></label>
+          <label>Full name (as on your ID)<input name="fullName" defaultValue={kyc.fullName || defaults?.fullName || ''} required minLength={2} maxLength={100} /></label>
+          <label>Date of birth<input name="dateOfBirth" type="date" defaultValue={kyc.dateOfBirth || defaults?.dateOfBirth || ''} required /></label>
           <label>ID type
             <select name="idType" value={idType} onChange={(e) => setIdType(e.target.value)}>
               {Object.entries(ID_TYPES).map(([value, t]) => <option key={value} value={value}>{t.label}</option>)}

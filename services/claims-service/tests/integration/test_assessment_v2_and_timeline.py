@@ -141,3 +141,18 @@ async def test_old_claims_get_a_filed_entry(ctx: Any) -> None:
     items = await timeline(ctx, claim["id"], ctx.customer)
     assert [i["kind"] for i in items] == ["FILED"] and items[0]["id"] is None
     assert (await upload(ctx, claim["id"], BILL, "ID_PROOF")).status_code == 201
+
+
+async def test_amount_is_computed_from_grounded_bill_lines(ctx: Any) -> None:
+    # BILL text says "Total INR 40,000"; the second line's figure is printed nowhere (hallucinated)
+    azure(ctx, [model_reply(suggestedAmount=9_000_000, amountBreakdown=[
+        {"item": "Hospital bill total", "billed": 4_000_000, "admissible": 3_600_000,
+         "reason": "Consumables are not payable", "sources": ["DOC-1", "WORDING-1"]},
+        {"item": "Surgery", "billed": 5_000_000, "admissible": 5_000_000, "reason": "Covered", "sources": ["DOC-1"]},
+    ])])
+    claim = await ready_health_claim(ctx, amount=4_000_000)
+    await assess(ctx, claim["id"])
+    a = await latest(ctx, claim["id"])
+    assert [b["verified"] for b in a["amountBreakdown"]] == [True, False]
+    assert a["computedPayable"] == 3_600_000 and a["suggestedAmount"] == 3_600_000
+    assert any(f["severity"] == "HIGH" and "not printed" in f["text"] for f in a["redFlags"])

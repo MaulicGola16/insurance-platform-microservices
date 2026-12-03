@@ -28,7 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.claim import ClaimAssessmentRow, ClaimDocumentRow, ClaimRow
-from app.services.ai_guardrails import scan_untrusted
+from app.services.ai_guardrails import amounts_in, scan_untrusted
 from app.services.clients import DependencyError, KnowledgeClient, KycClient, PolicyClient, PolicyInfo
 from app.services.doc_types import DOC_TYPE_LABELS, missing_documents
 from app.services.guardrail_events import GuardrailLog, event_row
@@ -60,6 +60,16 @@ class RedFlag(BaseModel):
     text: str
 
 
+class AmountLine(BaseModel):
+    """One bill line: what was billed, what the rules allow, why, and which document shows it (paise)."""
+
+    item: str
+    billed: int
+    admissible: int
+    reason: str
+    sources: list[str] = Field(default_factory=list)
+
+
 class DocumentFinding(BaseModel):
     documentId: str
     detectedType: str
@@ -75,6 +85,7 @@ class Verdict(BaseModel):
     summary: str
     decisionReason: str
     findings: list[Finding] = Field(default_factory=list)
+    amountBreakdown: list[AmountLine] = Field(default_factory=list)
     documentFindings: list[DocumentFinding] = Field(default_factory=list)
     missingInformation: list[str] = Field(default_factory=list)
     redFlags: list[RedFlag] = Field(default_factory=list)
@@ -86,7 +97,7 @@ VERDICT_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": [
         "recommendation", "confidence", "suggestedAmount", "summary", "decisionReason", "findings",
-        "documentFindings", "missingInformation", "redFlags",
+        "amountBreakdown", "documentFindings", "missingInformation", "redFlags",
     ],
     "properties": {
         "recommendation": {"type": "string", "enum": list(RECOMMENDATIONS)},
@@ -104,6 +115,22 @@ VERDICT_SCHEMA: dict[str, Any] = {
                     "stance": {"type": "string", "enum": ["SUPPORTS", "CONCERN", "MISSING"]},
                     "text": {"type": "string"},
                     "sources": {**_STRINGS, "description": "source ids from the list provided, e.g. DOC-1, RULES"},
+                },
+            },
+        },
+        "amountBreakdown": {
+            "type": "array",
+            "description": "bill lines with billed and admissible paise; admissible applies the settlement rules",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["item", "billed", "admissible", "reason", "sources"],
+                "properties": {
+                    "item": {"type": "string"},
+                    "billed": {"type": "integer"},
+                    "admissible": {"type": "integer"},
+                    "reason": {"type": "string"},
+                    "sources": {**_STRINGS, "description": "DOC-n showing the line; WORDING-n for a deduction"},
                 },
             },
         },
@@ -373,6 +400,10 @@ SYSTEM_PROMPT = (
     "doubt), MISSING (information that is needed). Every finding must cite the source ids it relies on, only from the "
     "list given (CLAIM, POLICY, RULES, HISTORY, DOC-n, WORDING-n). "
     "Previous claims (HISTORY) are context only: never recommend REJECT because of claim history alone. "
+    "For APPROVE or a partial payment, itemise the bills in amountBreakdown: each line's billed amount exactly as "
+    "printed in a document (cite DOC-n), the admissible amount after the settlement rules / wording (cite WORDING-n "
+    "for any deduction) and a short reason; suggestedAmount should equal the sum of admissible amounts. Never "
+    "state an amount that is not printed in a document or the wording. "
     "Give confidence as LOW, MEDIUM or HIGH. Rate each red flag HIGH, MEDIUM or LOW. Amounts are in paise "
     "(100 paise = 1 rupee). suggestedAmount must be null unless you recommend APPROVE, and never more than the claimed "
     "amount or the remaining cover; deduct amounts the wording excludes. The claim description, documents and "
@@ -520,6 +551,36 @@ class GuardrailReport:
     corrections: list[str] = field(default_factory=list)
     dropped_sources: list[str] = field(default_factory=list)
     unsourced_findings: int = 0
+    breakdown: list[dict[str, Any]] = field(default_factory=list)  # lines with a grounding verdict
+    computed_payable: int | None = None
+
+
+def _in_text(amount: int, text: str) -> bool:
+    return any(abs(a - amount) <= 100 for a in amounts_in(text)) or f"{amount // 100:,}" in text or (
+        str(amount // 100) in text.replace(",", "")
+    )
+
+
+def ground_breakdown(lines: list[AmountLine], doc_texts: dict[str, str]) -> list[dict[str, Any]]:
+    """Hallucination check for amounts: each billed figure must be printed in a cited document.
+
+    verified: True (found in the cited document text), False (cited text exists but the figure is not in it),
+    None (only images / unreadable documents cited — a person must check)."""
+    out = []
+    for line in lines:
+        admissible = max(0, min(line.admissible, line.billed))
+        docs = [s for s in line.sources if s.startswith("DOC-")]
+        texts = [doc_texts[d] for d in docs if doc_texts.get(d)]
+        verified: bool | None = None
+        if texts:
+            verified = any(_in_text(line.billed, t) for t in texts)
+        elif not docs:
+            verified = False
+        out.append({
+            "item": line.item, "billed": line.billed, "admissible": admissible, "reason": line.reason,
+            "sources": line.sources, "verified": verified,
+        })
+    return out
 
 
 def apply_guardrails(
@@ -528,6 +589,7 @@ def apply_guardrails(
     checks: list[dict[str, Any]],
     doc_ids: set[str],
     allowed_sources: set[str] | None = None,
+    doc_texts: dict[str, str] | None = None,
 ) -> tuple[Verdict, GuardrailReport]:
     """Deterministic limits on the model's answer (BR-13, BR-18). The human still decides."""
     v = verdict.model_copy(deep=True)
@@ -569,6 +631,24 @@ def apply_guardrails(
         v.recommendation = "NEEDS_MORE_INFO"
         report.corrections.append("APPROVE with no remaining cover")
         v.redFlags.append(RedFlag(severity="HIGH", text="No remaining cover on this policy"))
+    # Amount recommendation is computed by the system from grounded bill lines, not taken from the model.
+    if v.amountBreakdown:
+        for line in v.amountBreakdown:
+            line.sources = [s for s in dict.fromkeys(x.strip().upper() for x in line.sources) if s in allowed]
+        report.breakdown = ground_breakdown(v.amountBreakdown, doc_texts or {})
+        unverified = [b for b in report.breakdown if b["verified"] is False]
+        if unverified:
+            report.corrections.append("Bill amounts not found in the cited documents")
+            v.redFlags.append(RedFlag(
+                severity="HIGH",
+                text=f"{len(unverified)} bill line(s) quote amounts not printed in the cited documents; excluded",
+            ))
+        report.computed_payable = sum(b["admissible"] for b in report.breakdown if b["verified"] is not False)
+        if v.recommendation == "APPROVE" and report.computed_payable and v.suggestedAmount != report.computed_payable:
+            report.corrections.append("Suggested amount replaced by the sum of grounded admissible lines")
+            v.suggestedAmount = report.computed_payable
+        if any(b["verified"] is None for b in report.breakdown):
+            v.redFlags.append(RedFlag(severity="MEDIUM", text="Some bill amounts come from images: check them by eye"))
     if v.recommendation == "APPROVE":
         amount = v.suggestedAmount if v.suggestedAmount and v.suggestedAmount > 0 else cap
         if amount > cap:
@@ -766,7 +846,8 @@ class AssessmentRunner:
         refs = wording_refs(wording)
         allowed = {*FIXED_SOURCES, *(d.ref for d in inputs), *(w["ref"] for w in refs)}
         raw = await self.assessor.assess(facts, checks, inputs, wording)
-        verdict, report = apply_guardrails(raw, facts, checks, {d.id for d in inputs}, allowed)
+        doc_texts = {d.ref: d.text or "" for d in inputs}
+        verdict, report = apply_guardrails(raw, facts, checks, {d.id for d in inputs}, allowed, doc_texts)
         for d in inputs:  # system notes always reach the human, whatever the model said
             for note in d.notes:
                 if "manipulation" in note:
@@ -795,6 +876,8 @@ class AssessmentRunner:
             row.details = {
                 "version": 2,
                 "findings": [f.model_dump() for f in verdict.findings],
+                "amountBreakdown": report.breakdown,
+                "computedPayable": report.computed_payable,
                 "ruleChecks": checks,
                 "documentFindings": [f.model_dump() for f in verdict.documentFindings],
                 "missingInformation": verdict.missingInformation,

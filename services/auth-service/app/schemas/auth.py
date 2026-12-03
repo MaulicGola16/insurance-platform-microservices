@@ -41,12 +41,31 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class Address(_Strict):
+    line1: Annotated[str, Field(min_length=3, max_length=120)]
+    line2: Annotated[str | None, Field(max_length=120)] = None
+    city: Annotated[str, Field(min_length=2, max_length=60)]
+    state: Annotated[str, Field(min_length=2, max_length=60)]
+    pincode: Annotated[str, Field(pattern=r"^[1-9][0-9]{5}$")]
+
+
+class UpdateProfileRequest(_Strict):
+    """Self-service profile edit. Email and date of birth are identity data (KYC): not editable here."""
+
+    fullName: Annotated[str | None, Field(min_length=2, max_length=100)] = None
+    phone: str | None = None
+    address: Address | None = None
+
+    _phone = field_validator("phone")(check_phone)
+
+
 class SignupRequest(_Strict):
     email: str
     password: str
     fullName: Annotated[str, Field(min_length=2, max_length=100)]
     phone: str | None = None
     dateOfBirth: str
+    address: Address | None = None
     role: Any = None  # accepted but ignored — signup always creates CUSTOMER (BR-1, AC1)
 
     _email = field_validator("email", mode="before")(normalise_email)

@@ -65,6 +65,8 @@ def assessment_view(row: ClaimAssessmentRow, current_doc_ids: set[str]) -> dict[
         "summary": row.summary,
         "decisionReason": row.decision_reason,
         "findings": findings_of(details),
+        "amountBreakdown": details.get("amountBreakdown", []),
+        "computedPayable": details.get("computedPayable"),
         "ruleChecks": details.get("ruleChecks", []),
         "documentFindings": details.get("documentFindings", []),
         "missingInformation": details.get("missingInformation", []),

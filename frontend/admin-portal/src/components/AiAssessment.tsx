@@ -19,6 +19,8 @@ export type Assessment = {
   summary: string | null;
   decisionReason: string | null;
   findings: Finding[];
+  amountBreakdown?: { item: string; billed: number; admissible: number; reason: string; sources: string[]; verified: boolean | null }[];
+  computedPayable?: number | null;
   ruleChecks: RuleCheck[];
   documentFindings: DocFinding[];
   missingInformation: string[];
@@ -222,6 +224,23 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
                     : <span className="source-chip none">no source</span>}
                 </li>
               ))}</ul>
+            </div>
+          )}
+
+          {assessment.amountBreakdown && assessment.amountBreakdown.length > 0 && (
+            <div>
+              <h4 className="mini-head">Amount recommendation (itemised)</h4>
+              <table className="data-table checks breakdown">
+                <thead><tr><th>Item</th><th>Billed</th><th>Allowed</th><th>Why</th><th>Source</th></tr></thead>
+                <tbody>{assessment.amountBreakdown.map((b, i) => (
+                  <tr key={`${b.item}-${i}`} className={b.verified === false ? 'excluded' : undefined}>
+                    <td>{b.item}</td><td>{rupees(b.billed)}</td><td><b>{rupees(b.admissible)}</b></td><td className="muted">{b.reason}</td>
+                    <td>{b.sources.map((s) => <span key={s} className="source-chip">{sourceLabel(s, assessment)}</span>)}
+                      {' '}<span className={`rule-mark ${b.verified ? 'pass' : b.verified === false ? 'fail' : 'info'}`} title="Is the billed figure printed in the cited document?">{b.verified ? 'FOUND' : b.verified === false ? 'NOT FOUND' : 'CHECK'}</span></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+              {assessment.computedPayable != null && <p className="muted">Payable from grounded lines: <b>{rupees(assessment.computedPayable)}</b> (lines not found in the documents are excluded).</p>}
             </div>
           )}
 

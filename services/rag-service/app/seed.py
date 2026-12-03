@@ -49,6 +49,20 @@ SEED_DOCUMENTS: list[dict[str, Any]] = [
         "productType": None,
     },
     {
+        "file": "kyc-requirements.md",
+        "title": "KYC requirements and accepted documents (sample)",
+        "docType": "TERMS",
+        "audience": "PUBLIC",
+        "productType": None,
+    },
+    {
+        "file": "claim-settlement-rules.md",
+        "title": "Claim settlement rules and standard deductions (sample)",
+        "docType": "CLAIM_GUIDE",
+        "audience": "PUBLIC",
+        "productType": None,
+    },
+    {
         "file": "claims-handling-sop.md",
         "title": "Claims handling SOP — staff only (sample)",
         "docType": "SOP",

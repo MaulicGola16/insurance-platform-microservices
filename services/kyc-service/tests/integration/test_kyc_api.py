@@ -108,7 +108,7 @@ async def test_ai_verify_is_downgraded_when_patterns_fail(ctx: Any) -> None:
     class LyingReader:
         model = "fake"
 
-        async def read(self, declared: Any, docs: Any) -> Readout:
+        async def read(self, declared: Any, docs: Any, guidelines: Any = None) -> Readout:
             return Readout(recommendation="VERIFY", confidence="HIGH", summary="All good", redFlags=[], documents=[
                 DocumentReadout(documentId=docs[0].id, detectedType="PAN", nameOnDocument="Asha Rao",
                                 dateOfBirth="1990-03-14", idNumber="ZZZPZ9999Z",

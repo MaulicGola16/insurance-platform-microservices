@@ -31,11 +31,30 @@ def user_view(u: User) -> dict[str, Any]:
         "fullName": u.full_name,
         "phone": u.phone,
         "dateOfBirth": u.date_of_birth.isoformat() if u.date_of_birth else None,
+        "address": (
+            {
+                "line1": u.address_line1,
+                "line2": u.address_line2,
+                "city": u.city,
+                "state": u.state,
+                "pincode": u.pincode,
+            }
+            if u.address_line1
+            else None
+        ),
         "role": u.role,
         "assignedAgentId": str(u.assigned_agent_id) if u.assigned_agent_id else None,
         "status": u.status,
         "createdAt": u.created_at.isoformat().replace("+00:00", "Z"),
     }
+
+
+def _apply_address(user: User, a: Any) -> None:
+    user.address_line1 = a.line1.strip()
+    user.address_line2 = (a.line2 or "").strip() or None
+    user.city = a.city.strip()
+    user.state = a.state.strip()
+    user.pincode = a.pincode
 
 
 class AuthService:
@@ -90,6 +109,8 @@ class AuthService:
                 date_of_birth=dob,
                 role="CUSTOMER",  # BR-1: never taken from the request
             )
+            if req.address:
+                _apply_address(user, req.address)
             out = await self._tokens_for(s, user)
         log.info("signup.success", userId=str(user.id))
         return out
@@ -181,6 +202,21 @@ class AuthService:
             status, rec = await self.tokens.check_refresh(s, raw)
             if status == "ok" and rec is not None and str(rec.user_id) == caller_id:
                 await self.tokens.revoke(s, rec.id)
+
+    async def update_me(self, caller_id: str, req: Any) -> dict[str, Any]:
+        """Editable profile: name, phone, address (email and DOB are identity data verified by KYC)."""
+        async with self.sessions.begin() as s:
+            user = await s.get(User, uuid.UUID(caller_id))
+            if user is None:
+                raise errors.not_found()
+            if req.fullName is not None:
+                user.full_name = req.fullName.strip()
+            if req.phone is not None:
+                user.phone = req.phone
+            if req.address is not None:
+                _apply_address(user, req.address)
+            user.updated_at = self.clock()
+            return user_view(user)
 
     async def me(self, caller_id: str) -> dict[str, Any]:
         async with self.sessions() as s:
