@@ -450,6 +450,12 @@ async def internal_eligibility(
     request: Request, _svc: Service, customer_id: uuid.UUID,
     productType: Literal["HEALTH", "MOTOR", "LIFE"], sumInsured: int = Query(gt=0, le=2**53 - 1),
     age: int | None = Query(None, ge=0, le=120),
+    quoteId: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    from app.api.underwriting import approved_for
+
     p, _d, _c = await _load(_sessions(request), customer_id)
-    return eligibility(_rules(request), _facts(p), productType, sumInsured, age, _now().date())
+    result = eligibility(_rules(request), _facts(p), productType, sumInsured, age, _now().date())
+    if not result["eligible"] and await approved_for(request, customer_id, quoteId, sumInsured):
+        result |= {"eligible": True, "tier": "UNDERWRITTEN", "reasons": []}  # a human approved this quote
+    return result

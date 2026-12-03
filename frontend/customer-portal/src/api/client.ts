@@ -14,6 +14,13 @@ export type Payment = { id: string; status: string; amount: number; method: stri
 export type Notification = { id: string; subject?: string; status: string; channel: string; createdAt?: string };
 export type Claim = { id: string; claimNumber: string; status: string; claimedAmount: number; approvedAmount?: number | null; incidentDate?: string; createdAt?: string; description?: string; decisionReason?: string | null };
 
+/** An API error with the server's code (e.g. NOT_ELIGIBLE) so pages can offer the right next step. */
+export class ApiError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
 /** The saved access token expired or was revoked: the user has to sign in again. */
 export class SessionExpired extends Error {
   constructor() {
@@ -25,6 +32,12 @@ export class SessionExpired extends Error {
 export const FRIENDLY_ERRORS: Record<string, string> = {
   KYC_NOT_VERIFIED: 'Please complete KYC verification (Profile & KYC) before filing a claim.',
   KYC_SERVICE_UNAVAILABLE: 'Identity checks are temporarily unavailable. Please try again shortly.',
+  POLICY_NOT_ACTIVE: 'Claims can only be filed on an active policy.',
+  INCIDENT_OUT_OF_PERIOD: 'The incident date must be within the policy period and not in the future.',
+  AMOUNT_EXCEEDS_COVER: 'The claimed amount is more than the policy cover.',
+  NOT_POLICY_OWNER: 'You can only claim on your own policies.',
+  KYC_REQUIRED_FIRST: 'Complete KYC before asking for an underwriting review.',
+  ALREADY_ELIGIBLE: 'You can already buy this cover — no review needed.',
 };
 
 export async function api<T>(path: string, token?: string, options: RequestInit = {}): Promise<T> {
@@ -36,7 +49,7 @@ export async function api<T>(path: string, token?: string, options: RequestInit 
     if (response.status === 401 && token) throw new SessionExpired();
     const body = await response.json().catch(() => ({ message: response.statusText }));
     const code = typeof body.detail === 'string' ? body.detail : body.code;
-    throw new Error(FRIENDLY_ERRORS[code] || body.message || (typeof body.detail === 'string' ? body.detail : '') || 'Request failed');
+    throw new ApiError(FRIENDLY_ERRORS[code] || body.message || (typeof body.detail === 'string' ? body.detail : '') || 'Request failed', code);
   }
   return response.status === 204 ? null as T : await response.json() as T;
 }

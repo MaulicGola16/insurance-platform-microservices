@@ -71,9 +71,13 @@ async def test_upload_rejects_unknown_doc_type_and_defaults_to_other(ctx):
 
 async def test_product_type_is_backfilled_when_policy_service_was_down(ctx):
     ctx.upstreams.policy_down = True
-    claim = await file_claim(ctx)
-    assert claim["productType"] is None and claim["requiredDocuments"] == []
+    blocked = await ctx.client.post("/claims", headers=ctx.customer, json={
+        "policyId": HEALTH_POLICY, "incidentDate": str(TODAY), "claimedAmount": 100, "description": "x" * 12})
+    assert (blocked.status_code, blocked.json()["detail"]) == (503, "DEPENDENCY_UNAVAILABLE")  # fails closed
     ctx.upstreams.policy_down = False
+    claim = await file_claim(ctx)
+    async with ctx.engine.begin() as conn:  # a claim filed before product types were stored
+        await conn.execute(text("UPDATE claims SET product_type = NULL WHERE id = :id"), {"id": uuid.UUID(claim["id"])})
     detail = (await ctx.client.get(f"/claims/{claim['id']}", headers=ctx.customer)).json()
     assert detail["productType"] == "HEALTH"
 
@@ -358,3 +362,33 @@ async def test_timed_out_pending_shows_as_failed(ctx):
         ), {"id": uuid.uuid4(), "cid": claim["id"], "by": uuid.uuid4(), "at": datetime.now(UTC) - timedelta(minutes=30)})
     a = await latest(ctx, claim["id"])
     assert (a["status"], a["error"]) == ("FAILED", "TIMED_OUT")
+
+
+
+async def test_filing_rules_owner_active_period_cover(ctx):
+    def body(**over):
+        return {"policyId": HEALTH_POLICY, "incidentDate": str(TODAY), "claimedAmount": 100_000,
+                "description": "Fell and fractured a wrist.", **over}
+
+    missing = await ctx.client.post("/claims", json=body(policyId=str(uuid.uuid4())), headers=ctx.customer)
+    assert (missing.status_code, missing.json()["detail"]) == (404, "POLICY_NOT_FOUND")
+    other = await ctx.client.post("/claims", json=body(), headers=ctx.other)
+    assert (other.status_code, other.json()["detail"]) == (403, "NOT_POLICY_OWNER")
+    early = await ctx.client.post("/claims", json=body(incidentDate=str(TODAY - timedelta(days=400))), headers=ctx.customer)
+    assert (early.status_code, early.json()["detail"]) == (422, "INCIDENT_OUT_OF_PERIOD")
+    future = await ctx.client.post("/claims", json=body(incidentDate=str(TODAY + timedelta(days=1))), headers=ctx.customer)
+    assert future.json()["detail"] == "INCIDENT_OUT_OF_PERIOD"
+    big = await ctx.client.post("/claims", json=body(claimedAmount=60_000_000), headers=ctx.customer)
+    assert (big.status_code, big.json()["detail"]) == (422, "AMOUNT_EXCEEDS_COVER")
+    ctx.upstreams.policies[HEALTH_POLICY]["status"] = "CANCELLED"
+    cancelled = await ctx.client.post("/claims", json=body(), headers=ctx.customer)
+    assert (cancelled.status_code, cancelled.json()["detail"]) == (422, "POLICY_NOT_ACTIVE")
+
+
+async def test_admin_audit_feed(ctx):
+    claim = await file_claim(ctx)
+    await ctx.client.post(f"/claims/{claim['id']}/notes", json={"note": "Checked with hospital"}, headers=ctx.admin)
+    assert (await ctx.client.get("/claims/audit/events", headers=ctx.customer)).status_code == 403
+    items = (await ctx.client.get("/claims/audit/events", headers=ctx.admin)).json()["items"]
+    assert items[0]["kind"] == "NOTE" and items[0]["claimNumber"] == claim["claimNumber"]
+    assert {i["kind"] for i in items} >= {"FILED", "NOTE"}

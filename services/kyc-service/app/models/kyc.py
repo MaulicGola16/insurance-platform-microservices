@@ -90,3 +90,25 @@ class KycCheckRow(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (Index("ix_kyc_check_customer_created", "customer_id", "created_at"),)
+
+
+class UnderwritingRow(Base):
+    """A human review of cover above the automatic eligibility limits (ADR-0011)."""
+
+    __tablename__ = "underwriting_application"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    quote_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    product_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    sum_insured: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    age: Mapped[int | None] = mapped_column(Integer)
+    reasons: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    risk_summary: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    customer_note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+

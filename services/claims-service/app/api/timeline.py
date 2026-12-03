@@ -54,6 +54,23 @@ async def get_timeline(claim_id: uuid.UUID, caller: User, session: Db):
     return {"claimId": claim_id, "items": items}
 
 
+@router.get("/claims/audit/events", responses={403: {"description": "Admin only"}})
+async def audit_events(caller: User, session: Db, kind: str | None = None, size: int = 100):
+    """Audit feed (ADMIN): every recorded claim event, newest first, with the claim number."""
+    if caller.role != "ADMIN":
+        raise HTTPException(status_code=403, detail=FORBIDDEN)
+    stmt = (
+        select(ClaimEventRow, ClaimRow.claim_number)
+        .join(ClaimRow, ClaimRow.id == ClaimEventRow.claim_id)
+        .order_by(ClaimEventRow.created_at.desc())
+        .limit(max(1, min(size, 500)))
+    )
+    if kind:
+        stmt = stmt.where(ClaimEventRow.kind == kind)
+    rows = (await session.execute(stmt)).all()
+    return {"items": [event_view(e, True) | {"claimId": e.claim_id, "claimNumber": number} for e, number in rows]}
+
+
 @router.post("/claims/{claim_id}/notes", status_code=201, responses={403: {"description": "Staff only"}, 404: {"description": "Not found"}})
 async def add_note(claim_id: uuid.UUID, body: NoteRequest, caller: User, session: Db):
     if caller.role not in STAFF:

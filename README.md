@@ -14,6 +14,8 @@ Each Azure integration has an offline fallback, so the whole platform also runs 
 
 ---
 
+> **Project brief:** [docs/Nexora_Project_Brief.pdf](docs/Nexora_Project_Brief.pdf) — every feature as tickets with acceptance criteria, the API reference and the final acceptance test (rebuild with `python docs/brief/build_brief.py`).
+
 ## Architecture
 
 ```mermaid
@@ -248,6 +250,7 @@ scripts/             helper scripts (AI DB creation, security scans)
 | [0008](specs/adr/0008-kyc-verification-and-cover-eligibility.md) | KYC verification and sum-insured eligibility |
 | [0009](specs/adr/0009-ai-guardrails.md) | AI guardrails: prompt validation, record access audit, response validation |
 | [0010](specs/adr/0010-ai-policy-finder.md) | AI policy finder with deterministic shortlist and validated ranking |
+| [0011](specs/adr/0011-underwriting-queue.md) | Underwriting queue, claim filing rules, admin users and audit |
 
 ---
 

@@ -127,7 +127,7 @@ async def test_ineligible_cover_is_refused_before_the_quote_is_consumed(ctx):
     assert_contract(resp)
     assert ctx.upstreams.quotes[qid]["status"] == "ACTIVE"  # still usable after KYC
     assert ctx.upstreams.kyc_requests[-1] == {
-        "customer": CUSTOMER_A, "productType": "HEALTH", "sumInsured": "50000000", "age": "40"
+        "customer": CUSTOMER_A, "productType": "HEALTH", "sumInsured": "50000000", "age": "40", "quoteId": qid
     }
     del ctx.upstreams.ineligible[CUSTOMER_A]
     ok = await ctx.client.post("/policies", json={"quoteId": qid}, headers=ctx.auth(CUSTOMER_A, "CUSTOMER"))

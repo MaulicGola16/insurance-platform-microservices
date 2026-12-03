@@ -1,7 +1,7 @@
-import { SubmitEvent, useState } from 'react';
+import { SubmitEvent, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { downloadFile } from '../api/files';
-import { API, api, KYC_FREE_LIMIT_PAISE, label, Plan, Policy, Product, Quote, rupees, shortDate, statusTone } from '../api/client';
+import { API, api, ApiError, KYC_FREE_LIMIT_PAISE, label, Plan, Policy, Product, Quote, rupees, shortDate, statusTone } from '../api/client';
 import { KycStatus } from '../components/KycPanel';
 
 // Products → quotes → policies (buy, pay, download). Eligibility is enforced by policy-service (ADR-0008).
@@ -136,9 +136,26 @@ export function Products({ token, products, kycStatus, onQuote, onError }: Produ
 
 type QuotesProps = { token: string; quotes: Quote[]; onBought: (p: Policy, quoteId: string) => void; onError: (m: string) => void };
 
+type Review = { id: string; quoteId: string; status: string; decisionNote: string | null; sumInsured: number };
+
 export function Quotes({ token, quotes, onBought, onError }: QuotesProps) {
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState<Record<string, string>>({}); // quoteId -> why it could not be bought
+  const [reviews, setReviews] = useState<Review[]>([]);
   const navigate = useNavigate();
+  useEffect(() => { void api<{ items: Review[] }>('/kyc/me/underwriting', token).then((d) => setReviews(d.items)).catch(() => undefined); }, [token]);
+  const reviewFor = (id: string) => reviews.find((r) => r.quoteId === id);
+
+  async function askUnderwriter(q: Quote) {
+    const note = window.prompt('Anything the underwriter should know? (optional)') ?? '';
+    try {
+      const review = await api<Review>('/kyc/me/underwriting', token, { method: 'POST', body: JSON.stringify({
+        quoteId: q.id, productType: q.productType, sumInsured: q.inputs?.sumInsured, ...(q.inputs?.age != null ? { age: q.inputs.age } : {}), note }) });
+      setReviews((r) => [review, ...r.filter((x) => x.id !== review.id)]);
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : 'Could not request a review');
+    }
+  }
 
   async function buy(quote: Quote) {
     setBusy(true);
@@ -154,6 +171,7 @@ export function Quotes({ token, quotes, onBought, onError }: QuotesProps) {
       onBought(policy, quote.id);
       navigate(`/pay/${policy.id}`);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === 'NOT_ELIGIBLE') setBlocked((b) => ({ ...b, [quote.id]: reason.message }));
       onError(reason instanceof Error ? reason.message : 'Could not buy this policy');
     } finally {
       setBusy(false);
@@ -171,7 +189,11 @@ export function Quotes({ token, quotes, onBought, onError }: QuotesProps) {
               <tr key={q.id}>
                 <td><b>{q.planName}</b></td><td>{label(q.productType)}</td><td>{rupees(q.inputs?.sumInsured)}</td>
                 <td>{rupees(q.totalPremium, true)}</td><td><span className={`badge ${statusTone(q.status)}`}>{label(q.status)}</span></td>
-                <td className="right">{q.status === 'ACTIVE' && <button type="button" className="small-button" disabled={busy} onClick={() => void buy(q)}>Buy</button>}</td>
+                <td className="right">
+                  {q.status === 'ACTIVE' && <button type="button" className="small-button" disabled={busy} onClick={() => void buy(q)}>Buy</button>}
+                  {reviewFor(q.id) ? <small className={`badge ${reviewFor(q.id)?.status === 'APPROVED' ? 'good' : reviewFor(q.id)?.status === 'DECLINED' ? 'bad' : 'wait'}`} title={reviewFor(q.id)?.decisionNote || ''}>review {label(reviewFor(q.id)?.status)}</small>
+                    : blocked[q.id] && q.status === 'ACTIVE' && <button type="button" className="small-button" onClick={() => void askUnderwriter(q)}>Ask an underwriter</button>}
+                </td>
               </tr>
             ))}</tbody>
           </table>

@@ -197,13 +197,20 @@ async def ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> 
 
 
 async def file_claim(ctx: Any, policy: str = HEALTH_POLICY, amount: int = 4_000_000, **over: Any) -> dict[str, Any]:
+    incident = over.pop("incident", None)
     body = {
-        "policyId": policy, "incidentDate": str(over.pop("incident", TODAY - timedelta(days=5))),
+        "policyId": policy, "incidentDate": str(TODAY - timedelta(days=5)),
         "claimedAmount": amount, "description": "Hospitalised for 3 days with dengue fever at City Hospital.",
     }
     resp = await ctx.client.post("/claims", json=body, headers=ctx.customer)
     assert resp.status_code == 201, resp.text
-    return resp.json()
+    claim: dict[str, Any] = resp.json()
+    if incident is not None:  # BR-2 is enforced at filing; move the incident afterwards to test assessment rules
+        async with ctx.engine.begin() as conn:
+            await conn.execute(text("UPDATE claims SET incident_date = :d WHERE id = :id"),
+                               {"d": incident, "id": uuid.UUID(claim["id"])})
+        claim["incidentDate"] = str(incident)
+    return claim
 
 
 async def upload(ctx: Any, claim_id: str, data: bytes, doc_type: str, name: str = "doc.pdf", headers: Any = None) -> Any:

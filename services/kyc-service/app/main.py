@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
-from app.api import health, kyc
+from app.api import health, kyc, underwriting
 from app.core.config import Settings, get_settings
 from app.core.security import JwtVerifier, require_admin
 from app.services import guardrail_events
@@ -73,6 +73,7 @@ def create_app(settings: Settings, deps: Deps | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(guardrail_events.build_router("/kyc/guardrail-events", require_admin))
     app.include_router(kyc.router)
+    app.include_router(underwriting.router)
     return app
 
 

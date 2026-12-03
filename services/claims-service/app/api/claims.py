@@ -170,6 +170,28 @@ async def require_verified_kyc(request: Request, customer_id: str) -> None:
         raise HTTPException(status_code=409, detail="KYC_NOT_VERIFIED")
 
 
+async def validate_policy(request: Request, customer_id: str, body: ClaimRequest) -> str | None:
+    """BR-1..BR-3: only the owner files, on an ACTIVE policy, for an incident in the policy period, within cover."""
+    try:
+        policy = await request.app.state.policies.get(str(body.policyId))
+    except DependencyError:
+        raise HTTPException(status_code=503, detail="DEPENDENCY_UNAVAILABLE") from None
+    if policy is None:
+        raise HTTPException(status_code=404, detail="POLICY_NOT_FOUND")
+    if policy.customer_id != customer_id:
+        raise HTTPException(status_code=403, detail="NOT_POLICY_OWNER")
+    if policy.status != "ACTIVE":
+        raise HTTPException(status_code=422, detail="POLICY_NOT_ACTIVE")
+    today = datetime.now(UTC).date()
+    if body.incidentDate > today or (policy.start_date and body.incidentDate < policy.start_date) or (
+        policy.end_date and body.incidentDate > policy.end_date
+    ):
+        raise HTTPException(status_code=422, detail="INCIDENT_OUT_OF_PERIOD")
+    if body.claimedAmount > policy.sum_insured:
+        raise HTTPException(status_code=422, detail="AMOUNT_EXCEEDS_COVER")
+    return policy.product_type
+
+
 async def product_type_of(request: Request, policy_id: uuid.UUID) -> str | None:
     """Best effort: the checklist needs the product; the claim must not fail if policy-service is down."""
     try:
@@ -184,12 +206,13 @@ async def create_claim(body: ClaimRequest, request: Request, caller: User, sessi
     if caller.role != "CUSTOMER":
         raise HTTPException(status_code=403, detail="Only customers can file claims")
     await require_verified_kyc(request, caller.sub)
+    product_type = await validate_policy(request, caller.sub, body)
     year = datetime.now(UTC).year
     row = ClaimRow(
         claim_number=f"CLM-{year}-{uuid.uuid4().int % 1000000:06d}", policy_id=body.policyId,
         customer_id=uuid.UUID(caller.sub), incident_date=body.incidentDate,
         claimed_amount=body.claimedAmount, description=body.description,
-        product_type=await product_type_of(request, body.policyId),
+        product_type=product_type,
     )
     session.add(row)
     await session.flush()

@@ -137,7 +137,11 @@ class Clients:
         if not self.kyc_url:
             return {"eligible": True, "reasons": []}
         token = await self.service_token()
-        params: dict[str, Any] = {"productType": quote.product_type, "sumInsured": quote.sum_insured}
+        params: dict[str, Any] = {
+            "productType": quote.product_type,
+            "sumInsured": quote.sum_insured,
+            "quoteId": quote.id,
+        }
         if quote.age is not None:
             params["age"] = quote.age
         try:

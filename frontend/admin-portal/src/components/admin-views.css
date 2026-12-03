@@ -118,3 +118,4 @@
 .decision-form .check-label { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .breakdown tr.excluded td { text-decoration: line-through; color: #9a6b62; }
 .breakdown th { text-align: left; font-size: 11px; color: #5f6e67; text-transform: uppercase; }
+.uw-card { border: 1px solid #dde5df; border-radius: 8px; padding: 14px 16px; margin-top: 12px; display: grid; gap: 10px; }
