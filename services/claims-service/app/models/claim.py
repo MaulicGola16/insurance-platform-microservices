@@ -1,7 +1,9 @@
 import uuid
 from datetime import date, datetime
+
 from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
 
 class Base(DeclarativeBase):
     pass

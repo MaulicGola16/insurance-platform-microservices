@@ -15,6 +15,7 @@ from app.models.knowledge import Chunk, Document, RagAudit
 from app.services.guardrails import detect_prompt_injection, mask_pii
 from app.services.ingestion import chunk_text, extract_text
 from app.services.llm import Answerer, Embedder
+from app.services.object_store import ObjectStore, StorageError
 
 log = structlog.get_logger()
 
@@ -68,12 +69,14 @@ class KnowledgeService:
         answerer: Answerer,
         min_score: float,
         top_k: int,
+        store: ObjectStore | None = None,
     ) -> None:
         self.sessions = async_sessionmaker(engine, expire_on_commit=False)
         self.embedder = embedder
         self.answerer = answerer
         self.min_score = min_score
         self.top_k = top_k
+        self.store = store
 
     # ------------------------------------------------------------ documents
     async def ingest(
@@ -88,23 +91,46 @@ class KnowledgeService:
         plan_id: uuid.UUID | None,
         created_by: str | None,
     ) -> Document:
-        content, _kind = extract_text(data)
+        content, kind = extract_text(data)
         pieces = chunk_text(content)
         if not pieces:
             raise errors.no_text_extracted()
         vectors = await self.embedder.embed(pieces)
+        doc_id = uuid.uuid4()
+        storage_key = await self._store_original(doc_id, data, kind)
         doc = Document(
-            id=uuid.uuid4(),
+            id=doc_id,
             title=title.strip(),
             doc_type=doc_type,
             audience=audience,
             product_type=product_type,
             plan_id=plan_id,
             source_filename=_safe_filename(filename),
+            storage_key=storage_key,
             chunk_count=len(pieces),
             embedding_model=self.embedder.model_id,
             created_by=created_by,
         )
+        try:
+            await self._insert(doc, pieces, vectors, audience, product_type, plan_id)
+        except Exception:
+            if storage_key:
+                await self._delete_original(storage_key)
+            raise
+        async with self.sessions() as s:
+            fresh = await s.get(Document, doc.id)
+        log.info("document.indexed", documentId=str(doc.id), chunks=len(pieces), model=self.embedder.model_id)
+        return fresh or doc
+
+    async def _insert(
+        self,
+        doc: Document,
+        pieces: list[str],
+        vectors: list[list[float]],
+        audience: str,
+        product_type: str | None,
+        plan_id: uuid.UUID | None,
+    ) -> None:
         async with self.sessions.begin() as s:
             s.add(doc)
             await s.flush()
@@ -122,10 +148,40 @@ class KnowledgeService:
                 )
                 for i, (piece, vec) in enumerate(zip(pieces, vectors, strict=True))
             )
+
+    async def _store_original(self, doc_id: uuid.UUID, data: bytes, kind: str) -> str | None:
+        if self.store is None:
+            return None
+        pdf = kind == "pdf"
+        key = f"documents/{doc_id}/original.{'pdf' if pdf else 'txt'}"
+        try:
+            await self.store.put(key, data, "application/pdf" if pdf else "text/plain; charset=utf-8")
+        except StorageError:
+            raise errors.storage_unavailable() from None
+        return key
+
+    async def _delete_original(self, key: str) -> None:
+        if self.store is None:
+            return
+        try:
+            await self.store.delete(key)
+        except StorageError:
+            log.warning("document.original_not_deleted")
+
+    async def get_file(self, document_id: uuid.UUID) -> tuple[Document, bytes]:
         async with self.sessions() as s:
-            fresh = await s.get(Document, doc.id)
-        log.info("document.indexed", documentId=str(doc.id), chunks=len(pieces), model=self.embedder.model_id)
-        return fresh or doc
+            doc = await s.get(Document, document_id)
+        if doc is None:
+            raise errors.document_not_found()
+        if not doc.storage_key or self.store is None:
+            raise errors.file_not_stored()
+        try:
+            data = await self.store.get(doc.storage_key)
+        except StorageError:
+            raise errors.storage_unavailable() from None
+        if data is None:
+            raise errors.file_not_stored()
+        return doc, data
 
     async def list_documents(self, page: int, size: int) -> tuple[list[Document], int]:
         async with self.sessions() as s:
@@ -145,6 +201,20 @@ class KnowledgeService:
             raise errors.document_not_found()
         return doc
 
+    async def attach_original(self, document_id: uuid.UUID, data: bytes) -> bool:
+        """Store the original of a document indexed before originals were kept. False if nothing to do."""
+        if self.store is None:
+            return False
+        async with self.sessions() as s:
+            doc = await s.get(Document, document_id)
+        if doc is None or doc.storage_key:
+            return False
+        _content, kind = extract_text(data)
+        key = await self._store_original(document_id, data, kind)
+        async with self.sessions.begin() as s:
+            await s.execute(update(Document).where(Document.id == document_id).values(storage_key=key))
+        return True
+
     async def find_by_title(self, title: str) -> Document | None:
         async with self.sessions() as s:
             result = await s.scalars(select(Document).where(Document.title == title).limit(1))
@@ -152,9 +222,12 @@ class KnowledgeService:
 
     async def delete_document(self, document_id: uuid.UUID) -> None:
         async with self.sessions.begin() as s:
+            key = await s.scalar(select(Document.storage_key).where(Document.id == document_id))
             result = await s.execute(delete(Document).where(Document.id == document_id))
         if getattr(result, "rowcount", 0) == 0:
             raise errors.document_not_found()
+        if key:
+            await self._delete_original(key)
 
     async def reindex(self) -> int:
         """Re-embed chunks produced by another model (e.g. after switching from local fallback to Azure)."""

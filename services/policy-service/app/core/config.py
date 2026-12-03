@@ -24,7 +24,13 @@ class Settings(BaseSettings):
     service_client_id: str = "policy-service"
     service_client_secret: str = ""
 
+    # Policy PDFs: Azure Blob Storage when AZURE_STORAGE_ACCOUNT_NAME is set, else this local directory
     documents_dir: str = "/data/policy-documents"
+    azure_storage_account_name: str = ""
+    azure_storage_account_key: str = Field("", repr=False)
+    azure_storage_blob_endpoint: str = ""  # empty → https://<account>.blob.core.windows.net
+    azure_storage_container: str = "policy-documents"
+    storage_timeout_seconds: float = Field(30.0, gt=0, le=300)
     unpaid_timeout_hours: int = Field(24, ge=1)
     grace_days: int = Field(15, ge=0)
     seed_on_start: bool = False

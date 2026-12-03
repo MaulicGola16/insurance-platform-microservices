@@ -50,6 +50,14 @@ def no_text_extracted() -> AppError:
     return AppError(422, "NO_TEXT_EXTRACTED", "No text could be extracted (scanned PDFs need OCR)")
 
 
+def file_not_stored() -> AppError:
+    return AppError(404, "FILE_NOT_STORED", "The original file of this document was not kept")
+
+
+def storage_unavailable() -> AppError:
+    return AppError(503, "STORAGE_UNAVAILABLE", "Document storage is unavailable")
+
+
 def dependency_unavailable(what: str) -> AppError:
     return AppError(503, "DEPENDENCY_UNAVAILABLE", f"{what} is unavailable")
 

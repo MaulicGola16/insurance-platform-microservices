@@ -17,6 +17,7 @@ from app.core.logging import CorrelationIdMiddleware, configure_logging
 from app.core.security import JwksKeyResolver, JwtVerifier, KeyResolver
 from app.services.knowledge_service import KnowledgeService
 from app.services.llm import Answerer, Embedder, build_models
+from app.services.object_store import ObjectStore, build_store, prepare
 
 log = structlog.get_logger()
 
@@ -30,6 +31,7 @@ class Deps:
     key_resolver: KeyResolver | None = None
     embedder: Embedder | None = None
     answerer: Answerer | None = None
+    store: ObjectStore | None = None
 
 
 async def _seed_in_background(svc: KnowledgeService) -> None:
@@ -51,16 +53,27 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     http = deps.http or httpx.AsyncClient(timeout=settings.llm_timeout_seconds)
     resolver = deps.key_resolver or JwksKeyResolver(settings.auth_jwks_url, 2.0)
     embedder, answerer = build_models(settings, http)
+    storage_http = httpx.AsyncClient(timeout=settings.storage_timeout_seconds)
+    store = deps.store or build_store(
+        storage_http,
+        settings.document_storage_path,
+        settings.azure_storage_account_name,
+        settings.azure_storage_account_key,
+        settings.azure_storage_container,
+        settings.azure_storage_blob_endpoint,
+    )
     knowledge_service = KnowledgeService(
         engine,
         deps.embedder or embedder,
         deps.answerer or answerer,
         settings.min_score,
         settings.rag_top_k,
+        store,
     )
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        await prepare(store)
         task = asyncio.create_task(_seed_in_background(knowledge_service)) if settings.seed_on_start else None
         try:
             yield
@@ -69,6 +82,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
                 task.cancel()
             if deps.http is None:
                 await http.aclose()
+            await storage_http.aclose()
             if deps.engine is None:
                 await engine.dispose()
 
@@ -76,12 +90,14 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     app.state.settings = settings
     app.state.engine = engine
     app.state.knowledge = knowledge_service
+    app.state.store = store
     app.state.verifier = JwtVerifier(resolver, settings.jwt_issuer, settings.jwt_audience)
 
     app.add_middleware(CorrelationIdMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)
     app.include_router(knowledge.router)
+    log.info("storage.mode", backend=store.backend)
     log.info("llm.mode", mode="AZURE_OPENAI" if settings.use_azure else "LOCAL_FALLBACK")
     return app
 

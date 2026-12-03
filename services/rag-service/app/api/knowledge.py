@@ -2,6 +2,7 @@
 
 import uuid
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 
@@ -81,6 +82,24 @@ async def get_document(
     request: Request, document_id: uuid.UUID, _p: Annotated[Principal, Depends(require_staff)]
 ) -> DocumentOut:
     return DocumentOut.model_validate(await _svc(request).get_document(document_id))
+
+
+@router.get("/documents/{document_id}/file")
+async def download_document_file(
+    request: Request, document_id: uuid.UUID, _p: Annotated[Principal, Depends(require_staff)]
+) -> Response:
+    doc, data = await _svc(request).get_file(document_id)
+    pdf = (doc.storage_key or "").endswith(".pdf")
+    stem = (doc.source_filename or "document").rsplit(".", 1)[0]
+    name = quote(f"{stem}.{'pdf' if pdf else 'txt'}")
+    return Response(
+        data,
+        media_type="application/pdf" if pdf else "text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{name}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.delete("/documents/{document_id}", status_code=204)

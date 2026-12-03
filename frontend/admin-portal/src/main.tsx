@@ -2,10 +2,16 @@ import { SubmitEvent, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { ChatWidget } from './components/ChatWidget';
+import { Claims } from './components/Claims';
 import { Escalations } from './components/Escalations';
 import { KnowledgeBase } from './components/KnowledgeBase';
+import {
+  NotificationsTable, PaymentsTable, PoliciesTable, ProductsTable,
+  type Notification, type Payment, type Policy, type Product,
+} from './components/Records';
 
-const API = 'http://127.0.0.1:8080/api';
+// Build-time override (VITE_API_BASE_URL) for deployments; defaults to the local gateway.
+const API = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8080/api';
 
 type User = { fullName: string; email: string; role: string };
 type DataMap = Record<string, unknown>;
@@ -42,6 +48,7 @@ function App() {
   const [view, setView] = useState('overview');
   const [data, setData] = useState<DataMap>({});
   const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     if (!token || !user) return;
@@ -56,7 +63,7 @@ function App() {
     }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : 'Could not load operations data');
     });
-  }, [token, user]);
+  }, [token, user, refresh]);
 
   async function login(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,10 +85,10 @@ function App() {
     }
   }
 
-  const products = (data.products as { items?: unknown[] } | undefined)?.items || [];
-  const policies = (data.policies as { items?: unknown[] } | undefined)?.items || [];
-  const payments = (data.payments as { items?: unknown[] } | undefined)?.items || [];
-  const notifications = (data.notifications as { items?: unknown[] } | undefined)?.items || [];
+  const products = (data.products as { items?: Product[] } | undefined)?.items || [];
+  const policies = (data.policies as { items?: Policy[] } | undefined)?.items || [];
+  const payments = (data.payments as { items?: Payment[] } | undefined)?.items || [];
+  const notifications = (data.notifications as { items?: Notification[] } | undefined)?.items || [];
   const claims = (data.claims as { items?: unknown[] } | undefined)?.items || [];
 
   if (!user) {
@@ -147,17 +154,24 @@ function App() {
         </section>
         {view === 'knowledge' && <KnowledgeBase apiBase={API} token={token} role={user.role} errorMessage={errorMessage} />}
         {view === 'escalations' && <Escalations apiBase={API} token={token} errorMessage={errorMessage} />}
-        {view === 'knowledge' || view === 'escalations' ? null : view === 'claims' ? (
+        {view === 'claims' && (
+          <Claims apiBase={API} token={token} role={user.role} errorMessage={errorMessage} onChanged={() => setRefresh((n) => n + 1)} />
+        )}
+        {view === 'overview' && (
           <section className="table">
-            <h2>Claims queue</h2>
-            {claims.map((claim) => <div key={JSON.stringify(claim)}>{JSON.stringify(claim)}</div>)}
-          </section>
-        ) : (
-          <section className="table">
-            <h2>{view === 'overview' ? 'Live operational view' : view}</h2>
-            {view === 'overview' ? counts.map(([label, count]) => (
+            <h2>Live operational view</h2>
+            {counts.map(([label, count]) => (
               <div className="row" key={String(label)}><span>{String(label)}</span><b>{String(count)}</b></div>
-            )) : <pre>{JSON.stringify(data[view] || {}, null, 2)}</pre>}
+            ))}
+          </section>
+        )}
+        {['catalog', 'policies', 'payments', 'notifications'].includes(view) && (
+          <section className="table admin-view">
+            <h2>{titles[view] || view[0].toUpperCase() + view.slice(1)}</h2>
+            {view === 'catalog' && <ProductsTable items={products} />}
+            {view === 'policies' && <PoliciesTable items={policies} apiBase={API} token={token} />}
+            {view === 'payments' && <PaymentsTable items={payments} />}
+            {view === 'notifications' && <NotificationsTable items={notifications} />}
           </section>
         )}
       </main>

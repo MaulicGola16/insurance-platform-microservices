@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import './admin-views.css';
+import { downloadFile } from './files';
 
 // Contract: specs/contracts/openapi/knowledge.yaml (gateway prefix /api/knowledge).
 type KnowledgeDocument = {
@@ -12,6 +13,7 @@ type KnowledgeDocument = {
   chunkCount: number;
   embeddingModel: string;
   createdAt: string;
+  hasFile?: boolean;
 };
 
 const DOC_TYPES = ['POLICY_WORDING', 'TERMS', 'CLAIM_GUIDE', 'SOP', 'FAQ'];
@@ -98,6 +100,15 @@ export function KnowledgeBase({ apiBase, token, role, errorMessage }: Props) {
     }
   }
 
+  async function downloadOriginal(doc: KnowledgeDocument) {
+    setError('');
+    try {
+      await downloadFile(`${apiBase}/knowledge/documents/${doc.id}/file`, token, doc.sourceFilename || `${doc.title}.txt`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Download failed');
+    }
+  }
+
   async function reindex() {
     setBusy(true);
     setError('');
@@ -160,7 +171,7 @@ export function KnowledgeBase({ apiBase, token, role, errorMessage }: Props) {
           <div className="table-scroll">
             <table className="data-table">
               <thead>
-                <tr><th scope="col">Title</th><th scope="col">Type</th><th scope="col">Audience</th><th scope="col">Product</th><th scope="col">Chunks</th><th scope="col">Embedding model</th><th scope="col">Created</th>{isAdmin && <th scope="col"><span className="visually-hidden">Actions</span></th>}</tr>
+                <tr><th scope="col">Title</th><th scope="col">Type</th><th scope="col">Audience</th><th scope="col">Product</th><th scope="col">Chunks</th><th scope="col">Embedding model</th><th scope="col">Created</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr>
               </thead>
               <tbody>
                 {documents.map((doc) => (
@@ -172,18 +183,19 @@ export function KnowledgeBase({ apiBase, token, role, errorMessage }: Props) {
                     <td>{doc.chunkCount}</td>
                     <td><code>{doc.embeddingModel}</code></td>
                     <td>{new Date(doc.createdAt).toLocaleDateString()}</td>
-                    {isAdmin && (
-                      <td className="actions">
-                        {confirmDelete === doc.id ? (
+                    <td className="actions">
+                      {doc.hasFile
+                        ? <button type="button" className="secondary" onClick={() => void downloadOriginal(doc)} aria-label={`Download original of ${doc.title}`}>Download</button>
+                        : <small className="muted" title="Uploaded before originals were kept in storage">No original</small>}
+                      {isAdmin && (confirmDelete === doc.id ? (
                           <>
                             <button type="button" className="danger" onClick={() => void remove(doc.id)} disabled={busy}>Confirm delete</button>
                             <button type="button" className="secondary" onClick={() => setConfirmDelete(null)} disabled={busy}>Cancel</button>
                           </>
                         ) : (
                           <button type="button" className="secondary" onClick={() => setConfirmDelete(doc.id)} disabled={busy} aria-label={`Delete ${doc.title}`}>Delete</button>
-                        )}
-                      </td>
-                    )}
+                        ))}
+                    </td>
                   </tr>
                 ))}
               </tbody>

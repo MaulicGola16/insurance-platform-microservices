@@ -22,6 +22,7 @@ from app.events.rabbit import RabbitBus
 from app.services.clients import Clients
 from app.services.documents import DocumentStore
 from app.services.lifecycle import LifecycleService
+from app.services.object_store import ObjectStore, build_store, prepare
 from app.services.policy_service import PolicyService
 
 log = structlog.get_logger()
@@ -40,6 +41,7 @@ class Deps:
     key_resolver: KeyResolver | None = None
     clock: Callable[[], datetime] | None = None
     publisher: EventPublisher | None = None
+    store: ObjectStore | None = None
 
 
 async def _every(seconds: float, name: str, job: Callable[[], Awaitable[Any]]) -> None:
@@ -61,7 +63,16 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     http = deps.http or httpx.AsyncClient(timeout=settings.http_timeout_seconds)
     resolver = deps.key_resolver or JwksKeyResolver(settings.auth_jwks_url, settings.http_timeout_seconds)
-    documents = DocumentStore(settings.documents_dir)
+    storage_http = httpx.AsyncClient(timeout=settings.storage_timeout_seconds)
+    store = deps.store or build_store(
+        storage_http,
+        settings.documents_dir,
+        settings.azure_storage_account_name,
+        settings.azure_storage_account_key,
+        settings.azure_storage_container,
+        settings.azure_storage_blob_endpoint,
+    )
+    documents = DocumentStore(store)
     clients = Clients(
         http,
         settings.auth_service_url,
@@ -79,6 +90,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         tasks: list[asyncio.Task[None]] = []
+        await prepare(store)
         if settings.seed_on_start:
             from app.seed import seed
 
@@ -110,6 +122,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
                 await bus.close()
             if deps.http is None:
                 await http.aclose()
+            await storage_http.aclose()
             if deps.engine is None:
                 await engine.dispose()
 
@@ -126,6 +139,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     app.state.engine = engine
     app.state.sessions = sessions
     app.state.bus = bus
+    app.state.store = store
     app.state.publisher = publisher
     app.state.policy_service = policy_service
     app.state.lifecycle = lifecycle

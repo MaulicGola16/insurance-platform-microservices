@@ -1,8 +1,11 @@
 import asyncio
 import os
-from alembic import context
+
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from alembic import context
 from app.models.claim import Base
+
 
 async def run_async():
     engine = create_async_engine(os.environ["DATABASE_URL"])

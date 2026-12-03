@@ -1,7 +1,9 @@
 import asyncio
 from dataclasses import dataclass
+
 import jwt
 from fastapi import HTTPException, Request
+
 
 @dataclass(frozen=True)
 class Principal:

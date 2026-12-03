@@ -59,9 +59,12 @@ SEED_DOCUMENTS: list[dict[str, Any]] = [
 
 
 async def seed(svc: KnowledgeService) -> dict[str, int]:
-    created = 0
+    created = originals = 0
     for spec in SEED_DOCUMENTS:
-        if await svc.find_by_title(spec["title"]):
+        if existing := await svc.find_by_title(spec["title"]):
+            # backfill: sample docs seeded before originals were kept in document storage
+            if await svc.attach_original(existing.id, (SEED_DIR / spec["file"]).read_bytes()):
+                originals += 1
             continue
         await svc.ingest(
             data=(SEED_DIR / spec["file"]).read_bytes(),
@@ -75,7 +78,7 @@ async def seed(svc: KnowledgeService) -> dict[str, int]:
         )
         created += 1
     reindexed = await svc.reindex()
-    return {"created": created, "reindexed": reindexed}
+    return {"created": created, "originalsStored": originals, "reindexed": reindexed}
 
 
 async def _main() -> None:  # pragma: no cover - CLI wrapper

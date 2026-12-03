@@ -87,5 +87,8 @@ async def health(request: Request) -> JSONResponse:
         checks["rabbit"] = "DISABLED"
     else:
         checks["rabbit"] = "UP" if bus.connection is not None and not bus.connection.is_closed else "DOWN"
+    store = state.store
+    checks["storage"] = "UP" if await store.check() else "DOWN"  # informational: PDFs are retried
+    checks["storageBackend"] = store.backend
     up = checks["db"] == "UP" and checks["rabbit"] != "DOWN"
     return JSONResponse({"status": "UP" if up else "DOWN", "checks": checks}, status_code=200 if up else 503)

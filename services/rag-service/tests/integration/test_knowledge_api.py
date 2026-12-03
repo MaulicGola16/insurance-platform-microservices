@@ -266,7 +266,8 @@ async def test_seed_is_idempotent_and_answers_catalog_questions(ctx):
 async def test_health(ctx):
     resp = await ctx.client.get("/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "UP", "checks": {"postgres": "UP", "llm": "LOCAL_FALLBACK"}}
+    checks = {"postgres": "UP", "llm": "LOCAL_FALLBACK", "storage": "UP", "storageBackend": "LOCAL"}
+    assert resp.json() == {"status": "UP", "checks": checks}
     assert resp.headers["x-correlation-id"]
 
 

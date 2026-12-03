@@ -20,5 +20,8 @@ async def health(request: Request) -> JSONResponse:
     except Exception:
         checks["postgres"] = "DOWN"
     checks["llm"] = "AZURE_OPENAI" if state.settings.use_azure else "LOCAL_FALLBACK"
+    store = state.store
+    checks["storage"] = "UP" if await store.check() else "DOWN"  # informational: search/ask still work
+    checks["storageBackend"] = store.backend
     up = checks["postgres"] == "UP"
     return JSONResponse({"status": "UP" if up else "DOWN", "checks": checks}, status_code=200 if up else 503)

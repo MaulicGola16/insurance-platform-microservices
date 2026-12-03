@@ -244,7 +244,7 @@ class PolicyService:
         not_ready = AppError(409, "DOCUMENT_NOT_READY", "The policy document is not available yet")
         if p.status not in ("ACTIVE", "EXPIRED") or not p.document_path or not p.policy_number:
             raise not_ready
-        data = await self.documents.read(p.document_path)
+        data = await self.documents.read_or_render(p)
         if data is None:
             raise not_ready
         return p.policy_number, data

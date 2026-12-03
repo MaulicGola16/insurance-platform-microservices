@@ -3,12 +3,13 @@
 import asyncio
 import io
 import re
-from pathlib import Path
+from pathlib import PurePath
 
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 from app.models.policy import PolicyRow
+from app.services.object_store import ObjectStore
 
 _SAFE_NUMBER = re.compile(r"^POL-[A-Z]+-\d{4}-\d{6}$")
 
@@ -47,32 +48,41 @@ def render_pdf(p: PolicyRow) -> bytes:
 
 
 class DocumentStore:
-    def __init__(self, root: str) -> None:
-        self.root = Path(root)
+    """Policy PDFs in the object store (Azure Blob or local dir). Stored reference = object key."""
 
-    def path_for(self, policy_number: str) -> Path:
+    def __init__(self, store: ObjectStore) -> None:
+        self.store = store
+
+    @staticmethod
+    def key_for(policy_number: str) -> str:
         if not _SAFE_NUMBER.match(policy_number):
             raise ValueError("unsafe policy number for a file name")
-        return self.root / f"{policy_number}.pdf"
+        return f"{policy_number}.pdf"
 
     async def write(self, p: PolicyRow) -> str:
         if p.policy_number is None:
             raise ValueError("policy has no number yet")
-        path = self.path_for(p.policy_number)
+        key = self.key_for(p.policy_number)
         data = await asyncio.to_thread(render_pdf, p)
+        await self.store.put(key, data, "application/pdf")
+        return key
 
-        def _write() -> None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-
-        await asyncio.to_thread(_write)
-        return str(path)
-
-    async def read(self, stored_path: str) -> bytes | None:
-        path = Path(stored_path)
-        if path.parent.resolve() != self.root.resolve():  # never serve files outside the documents dir
-            return None
+    async def read(self, stored: str) -> bytes | None:
+        # rows written before the object store hold an absolute path; only its file name is trusted
+        name = PurePath(stored).name
         try:
-            return await asyncio.to_thread(path.read_bytes)
-        except FileNotFoundError:
+            key = self.key_for(name.removesuffix(".pdf"))
+        except ValueError:
             return None
+        return await self.store.get(key)
+
+    async def read_or_render(self, p: PolicyRow) -> bytes | None:
+        """Serve the stored PDF; if it is missing (e.g. after moving to Blob), re-render and store it."""
+        if p.document_path:
+            data = await self.read(p.document_path)
+            if data is not None:
+                return data
+        if not p.policy_number:
+            return None
+        await self.write(p)
+        return await self.store.get(self.key_for(p.policy_number))

@@ -1,8 +1,9 @@
 revision = "0001_claim_tables"
 down_revision = None
 
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 
 def upgrade():

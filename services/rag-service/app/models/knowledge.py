@@ -26,12 +26,18 @@ class Document(Base):
     product_type: Mapped[str | None] = mapped_column(String(16))
     plan_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     source_filename: Mapped[str | None] = mapped_column(String(255))
+    # object key of the original upload in document storage (Azure Blob / local); NULL = not kept
+    storage_key: Mapped[str | None] = mapped_column(String(300))
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     embedding_model: Mapped[str] = mapped_column(String(100), nullable=False)
     created_by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+    @property
+    def has_file(self) -> bool:
+        return self.storage_key is not None
 
 
 class Chunk(Base):

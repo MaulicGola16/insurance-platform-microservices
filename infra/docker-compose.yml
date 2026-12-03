@@ -7,6 +7,7 @@ name: insurance-platform
 
 services:
   postgres:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     # postgres:16.4-alpine + pgvector (ADR-0005); same base, so existing pg-data volumes keep working
     build: ./postgres
     image: insurance-platform/postgres:16.4-pgvector
@@ -36,6 +37,7 @@ services:
     networks: [backend]
 
   redis:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     image: redis:7.2.5-alpine
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
     ports: ["127.0.0.1:6379:6379"]
@@ -51,6 +53,7 @@ services:
     networks: [backend]
 
   rabbitmq:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     image: rabbitmq:3.13.7-management-alpine
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
@@ -69,6 +72,7 @@ services:
     networks: [backend]
 
   mailhog:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     image: mailhog/mailhog:v1.0.1
     ports:
       - "127.0.0.1:1025:1025"     # SMTP
@@ -77,6 +81,7 @@ services:
 
   # --- Application services (step 7) -------------------------------------
   auth-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/auth-service
     environment:
       APP_ENV: local
@@ -104,6 +109,7 @@ services:
     networks: [backend]
 
   api-gateway:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/api-gateway
     environment:
       PORT: 8080
@@ -131,6 +137,7 @@ services:
     networks: [backend]
 
   catalog-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/catalog-service
     environment:
       PORT: 3002
@@ -146,6 +153,7 @@ services:
     networks: [backend]
 
   quote-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/quote-service
     environment:
       PORT: 8001
@@ -165,6 +173,7 @@ services:
     networks: [backend]
 
   policy-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/policy-service
     environment:
       PORT: 8081
@@ -179,6 +188,10 @@ services:
       SERVICE_CLIENT_ID: policy-service
       SERVICE_CLIENT_SECRET: ${POLICY_SERVICE_CLIENT_SECRET}
       DOCUMENTS_DIR: /data/policy-documents
+      AZURE_STORAGE_ACCOUNT_NAME: ${AZURE_STORAGE_ACCOUNT_NAME:-}
+      AZURE_STORAGE_ACCOUNT_KEY: ${AZURE_STORAGE_ACCOUNT_KEY:-}
+      AZURE_STORAGE_BLOB_ENDPOINT: ${AZURE_STORAGE_BLOB_ENDPOINT:-}
+      AZURE_STORAGE_CONTAINER: ${AZURE_STORAGE_CONTAINER_POLICY:-policy-documents}
       SEED_ON_START: "true"
     volumes:
       - policy-docs:/data/policy-documents
@@ -190,6 +203,7 @@ services:
     networks: [backend]
 
   payment-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/payment-service
     environment:
       PORT: 8082
@@ -212,6 +226,7 @@ services:
     networks: [backend]
 
   notification-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/notification-service
     environment:
       PORT: 8002
@@ -236,6 +251,7 @@ services:
     networks: [backend]
 
   notification-worker:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/notification-service
     environment:
       LOG_LEVEL: INFO
@@ -261,6 +277,7 @@ services:
     networks: [backend]
 
   claims-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/claims-service
     environment:
       PORT: 8003
@@ -275,6 +292,10 @@ services:
       SERVICE_CLIENT_ID: claims-service
       SERVICE_CLIENT_SECRET: ${CLAIMS_SERVICE_CLIENT_SECRET}
       DOCUMENT_STORAGE_PATH: /data/claim-documents
+      AZURE_STORAGE_ACCOUNT_NAME: ${AZURE_STORAGE_ACCOUNT_NAME:-}
+      AZURE_STORAGE_ACCOUNT_KEY: ${AZURE_STORAGE_ACCOUNT_KEY:-}
+      AZURE_STORAGE_BLOB_ENDPOINT: ${AZURE_STORAGE_BLOB_ENDPOINT:-}
+      AZURE_STORAGE_CONTAINER: ${AZURE_STORAGE_CONTAINER_CLAIMS:-claim-documents}
     volumes:
       - claims-docs:/data/claim-documents
     ports: ["127.0.0.1:8003:8003"]
@@ -287,6 +308,7 @@ services:
   # --- AI services (ADR-0005) ---------------------------------------------
   # Azure OpenAI settings come from the root .env; an empty AZURE_OPENAI_ENDPOINT = offline local fallback.
   rag-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/rag-service
     environment:
       PORT: 8004
@@ -300,7 +322,14 @@ services:
       AZURE_OPENAI_CHAT_DEPLOYMENT: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-gpt-4.1-mini}
       AZURE_OPENAI_EMBEDDING_DEPLOYMENT: ${AZURE_OPENAI_EMBEDDING_DEPLOYMENT:-text-embedding-3-small}
       EMBEDDING_DIMENSIONS: 1536
+      DOCUMENT_STORAGE_PATH: /data/knowledge-documents
+      AZURE_STORAGE_ACCOUNT_NAME: ${AZURE_STORAGE_ACCOUNT_NAME:-}
+      AZURE_STORAGE_ACCOUNT_KEY: ${AZURE_STORAGE_ACCOUNT_KEY:-}
+      AZURE_STORAGE_BLOB_ENDPOINT: ${AZURE_STORAGE_BLOB_ENDPOINT:-}
+      AZURE_STORAGE_CONTAINER: ${AZURE_STORAGE_CONTAINER_KNOWLEDGE:-knowledge-documents}
       SEED_ON_START: "true"     # sample policy wordings / claim guide / FAQ (idempotent; re-embeds on model change)
+    volumes:
+      - knowledge-docs:/data/knowledge-documents   # local fallback when Blob Storage is not configured
     ports: ["127.0.0.1:8004:8004"]   # debugging only
     depends_on:
       postgres: { condition: service_healthy }
@@ -308,6 +337,7 @@ services:
     networks: [backend]
 
   agent-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../services/agent-service
     environment:
       PORT: 8005
@@ -332,6 +362,7 @@ services:
     networks: [backend]
 
   customer-portal:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../frontend/customer-portal
     ports: ["127.0.0.1:5173:5173"]
     depends_on:
@@ -339,6 +370,7 @@ services:
     networks: [backend]
 
   admin-portal:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
     build: ../frontend/admin-portal
     ports: ["127.0.0.1:5174:5174"]
     depends_on:
@@ -347,7 +379,9 @@ services:
 
   # customer-portal and admin-portal are now containerized.
   # Per-service document volumes (ADR-0002): policy-docs → policy-service,
-  # claims-docs → claims-service. Never mount one into another service.
+  # claims-docs → claims-service, knowledge-docs → rag-service. Never mount one into another service.
+  # With AZURE_STORAGE_ACCOUNT_NAME set, documents go to Azure Blob Storage (one private container per
+  # service) and these volumes are only the offline fallback.
 
 volumes:
   pg-data:
@@ -355,6 +389,7 @@ volumes:
   rabbitmq-data:
   policy-docs:
   claims-docs:
+  knowledge-docs:
 
 networks:
   backend:

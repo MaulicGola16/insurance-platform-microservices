@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     # None → per-mode default (see min_score property)
     rag_min_score: float | None = Field(None, ge=0, le=1)
     rag_top_k: int = Field(5, ge=1, le=10)
+    # Original uploads: Azure Blob Storage when AZURE_STORAGE_ACCOUNT_NAME is set, else this local directory
+    document_storage_path: str = "/data/knowledge-documents"
+    azure_storage_account_name: str = ""
+    azure_storage_account_key: str = Field("", repr=False)
+    azure_storage_blob_endpoint: str = ""  # empty -> https://<account>.blob.core.windows.net
+    azure_storage_container: str = "knowledge-documents"
+    storage_timeout_seconds: float = Field(30.0, gt=0, le=300)
     max_upload_bytes: int = Field(10_485_760, ge=1024, le=104_857_600)
     seed_on_start: bool = False
 

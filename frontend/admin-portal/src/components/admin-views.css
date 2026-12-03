@@ -39,3 +39,19 @@
 @media (max-width: 720px) {
   .panel { padding: 14px; }
 }
+
+/* Claims review */
+.data-table tr.selected td { background: #f2f7f4; }
+.claim-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0 0 8px; }
+.claim-facts div { background: #f6f9f7; border-radius: 6px; padding: 10px 12px; min-width: 0; }
+.claim-facts dt { font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: #5f6e67; }
+.claim-facts dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.subhead { font-size: 14px; margin: 18px 0 8px; color: #34443d; }
+.claim-description { margin: 0; white-space: pre-wrap; line-height: 1.5; }
+.doc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.doc-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid #edf1ee; border-radius: 6px; }
+.decision-form { display: grid; gap: 12px; margin-top: 12px; max-width: 520px; }
+.decision-form label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: #34443d; }
+.decision-form input, .decision-form textarea { font: inherit; font-weight: 400; border: 1px solid #c8d4cd; border-radius: 6px; padding: 8px 10px; min-height: 40px; }
+.decision-form textarea { min-height: 80px; resize: vertical; }
+.admin-view button[aria-pressed="true"] { outline: 2px solid #17382f; outline-offset: 2px; }

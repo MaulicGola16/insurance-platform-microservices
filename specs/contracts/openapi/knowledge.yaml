@@ -85,6 +85,24 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: DOCUMENT_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
+  /knowledge/documents/{documentId}/file:
+    parameters:
+      - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [documents]
+      summary: Download the original uploaded file (AGENT, ADMIN). Served as an attachment with nosniff.
+      responses:
+        '200':
+          description: The original file
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            text/plain: { schema: { type: string } }
+            application/octet-stream: { schema: { type: string, format: binary } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: DOCUMENT_NOT_FOUND or FILE_NOT_STORED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: STORAGE_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
   /knowledge/reindex:
     post:
       tags: [documents]
@@ -146,7 +164,7 @@ paths:
     get:
       tags: [retrieval]
       security: [{}]
-      summary: Health — {status, checks:{postgres, llm}}; llm is "AZURE_OPENAI" or "LOCAL_FALLBACK"
+      summary: Health — {status, checks:{postgres, llm, storage, storageBackend}}; llm is "AZURE_OPENAI" or "LOCAL_FALLBACK"; storageBackend is "AZURE_BLOB" or "LOCAL"
       responses:
         '200': { description: UP }
         '503': { description: DOWN }
@@ -177,6 +195,7 @@ components:
         embeddingModel: { type: string }
         createdBy: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
+        hasFile: { type: boolean, description: 'true when the original upload is kept in document storage (Azure Blob / local)' }
     SearchRequest:
       type: object
       additionalProperties: false

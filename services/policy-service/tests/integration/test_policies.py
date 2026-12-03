@@ -434,7 +434,8 @@ async def test_concurrent_activation_assigns_one_number(ctx):
 # ---------------------------------------------------------------- misc
 async def test_health_and_unknown_route(ctx):
     h = await ctx.client.get("/health")
-    assert h.json() == {"status": "UP", "checks": {"db": "UP", "rabbit": "DISABLED"}}
+    checks = {"db": "UP", "rabbit": "DISABLED", "storage": "UP", "storageBackend": "LOCAL"}
+    assert h.json() == {"status": "UP", "checks": checks}
     nope = await ctx.client.get("/nope")
     assert (nope.status_code, nope.json()["code"]) == (404, "NOT_FOUND")
 

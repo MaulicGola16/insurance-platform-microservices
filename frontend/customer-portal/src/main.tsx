@@ -2,6 +2,8 @@ import { SubmitEvent, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { ChatWidget } from './components/ChatWidget';
+import { ClaimDocuments } from './components/ClaimDocuments';
+import { downloadFile } from './api/files';
 
 const API = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
 
@@ -10,7 +12,7 @@ type User = { id: string; email: string; fullName: string; role: string };
 type Product = { id?: string; code?: string; name?: string; description?: string; type?: string; startingPremium?: number; planCount?: number; plans?: Plan[] };
 type Plan = { planId?: string; name?: string; description?: string; sumInsuredOptions?: number[]; termOptionsMonths?: number[] };
 type Quote = { id: string; planName: string; status: string; currency: string; totalPremium: number };
-type Policy = { id: string; policyNumber?: string; status: string; premiumAmount?: number; premiumTotal?: number };
+type Policy = { id: string; policyNumber?: string; status: string; premiumAmount?: number; premiumTotal?: number; documentUrl?: string | null };
 type Payment = { id: string; status: string; amount: number; method: string };
 type Notification = { id: string; subject?: string; status: string; channel: string };
 type Claim = { id: string; claimNumber: string; status: string; claimedAmount: number };
@@ -72,6 +74,17 @@ function App() {
   const [claims, setClaims] = useState<Claim[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [openClaim, setOpenClaim] = useState<string | null>(null);
+
+  async function downloadPolicy(policy: Policy) {
+    setError('');
+    try {
+      await downloadFile(`${API}/policies/${policy.id}/document`, token, `${policy.policyNumber || 'policy'}.pdf`);
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'Download failed';
+      setError(message === 'DOCUMENT_NOT_READY' ? 'Your policy document is still being prepared. Try again in a minute.' : message);
+    }
+  }
 
   async function loadCatalog() {
     const data = await api<{ items?: Product[] }>('/catalog/products?size=20');
@@ -293,7 +306,7 @@ function App() {
             <section id="policies" className="section list-section">
               <div className="section-heading"><div><p className="eyebrow">Owned</p><h2>Policies</h2></div></div>
               {policies.length ? policies.slice(0, 4).map((policy) => (
-                <article className="list-row" key={policy.id}><div><p>{policy.policyNumber || 'Policy'}</p><small>{policy.status}</small></div><div className="row-actions"><strong>{rupees(policy.premiumAmount || policy.premiumTotal)}</strong>{policy.status === 'PENDING_PAYMENT' && <button type="button" className="small-button" disabled={busy} onClick={() => payPolicy(policy)}>Pay</button>}</div></article>
+                <article className="list-row" key={policy.id}><div><p>{policy.policyNumber || 'Policy'}</p><small>{policy.status}</small></div><div className="row-actions"><strong>{rupees(policy.premiumAmount || policy.premiumTotal)}</strong>{policy.status === 'PENDING_PAYMENT' && <button type="button" className="small-button" disabled={busy} onClick={() => payPolicy(policy)}>Pay</button>}{policy.documentUrl && <button type="button" className="small-button" onClick={() => void downloadPolicy(policy)} aria-label={`Download policy document ${policy.policyNumber || ''}`.trim()}>PDF</button>}</div></article>
               )) : <div className="empty-state">No policies issued for this account.</div>}
             </section>
           </div>
@@ -329,7 +342,16 @@ function App() {
               </form>
               <div className="claim-list">
                 {claims.length ? claims.map((claim) => (
-                  <article className="list-row" key={claim.id}><div><p>{claim.claimNumber}</p><small>{claim.status}</small></div><strong>{rupees(claim.claimedAmount)}</strong></article>
+                  <article className="list-row claim-row" key={claim.id}>
+                    <div className="claim-row-head">
+                      <div><p>{claim.claimNumber}</p><small>{claim.status}</small></div>
+                      <div className="row-actions">
+                        <strong>{rupees(claim.claimedAmount)}</strong>
+                        <button type="button" className="small-button" aria-expanded={openClaim === claim.id} onClick={() => setOpenClaim(openClaim === claim.id ? null : claim.id)}>{openClaim === claim.id ? 'Hide' : 'Documents'}</button>
+                      </div>
+                    </div>
+                    {openClaim === claim.id && <ClaimDocuments apiBase={API} token={token} claimId={claim.id} />}
+                  </article>
                 )) : <div className="empty-state">No claims filed.</div>}
               </div>
             </div>

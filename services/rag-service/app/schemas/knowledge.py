@@ -32,6 +32,7 @@ class DocumentOut(_Out):
     embedding_model: str
     created_by: str | None = None
     created_at: datetime
+    has_file: bool = False
 
 
 class DocumentPage(_Out):
