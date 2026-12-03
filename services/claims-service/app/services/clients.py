@@ -1,4 +1,4 @@
-"""Sync calls to other services: policy-service (SERVICE token) and rag-service (caller's token)."""
+"""Sync calls to other services: policy-service and kyc-service (SERVICE token), rag-service (caller's token)."""
 
 import asyncio
 import time
@@ -98,6 +98,33 @@ class PolicyClient:
                 raise DependencyError("policy-service error")
             return PolicyInfo.of(resp.json())
         raise DependencyError("policy-service unavailable")  # pragma: no cover
+
+
+class KycClient:
+    """kyc-service GET /internal/kyc/{customerId} (ADR-0008). Shares the SERVICE token cache of PolicyClient."""
+
+    def __init__(self, http: httpx.AsyncClient, kyc_url: str, tokens: PolicyClient) -> None:
+        self.http = http
+        self.kyc_url = kyc_url.rstrip("/")
+        self.tokens = tokens
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.kyc_url)
+
+    async def status(self, customer_id: str) -> dict[str, Any]:
+        token = await self.tokens._service_token()
+        try:
+            resp = await self.http.get(
+                f"{self.kyc_url}/internal/kyc/{customer_id}", headers={"Authorization": f"Bearer {token}"}
+            )
+        except httpx.HTTPError as e:
+            raise DependencyError("kyc-service unavailable") from e
+        if resp.status_code != 200:
+            log.warning("kyc_lookup_failed", status=resp.status_code)
+            raise DependencyError("kyc-service error")
+        body: dict[str, Any] = resp.json()
+        return body
 
 
 class KnowledgeClient:

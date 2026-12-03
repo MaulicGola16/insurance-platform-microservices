@@ -11,7 +11,14 @@ import structlog
 from app.core import errors
 from app.core.security import Principal
 from app.models.tables import AgentTaskRow, ConversationRow, MessageRow
-from app.services.guardrails import detect_prompt_injection, mask_pii
+from app.services.ai_guardrails import (
+    check_output,
+    collect_refs_and_amounts,
+    mask_pii,
+    scan_untrusted,
+    validate_prompt,
+)
+from app.services.guardrail_events import GuardrailLog, event_row
 from app.services.llm import ChatModel
 from app.services.store import Store
 from app.services.tools import TOOL_SPECS, ToolRunner
@@ -89,6 +96,41 @@ def _uuid_or_none(value: str | None) -> uuid.UUID | None:
         return None
 
 
+_RESOURCE = {
+    "get_policy": ("POLICY", "policyId"),
+    "get_claim": ("CLAIM", "claimId"),
+    "list_my_policies": ("POLICY_LIST", None),
+    "list_my_claims": ("CLAIM_LIST", None),
+    "list_my_payments": ("PAYMENT_LIST", None),
+    "search_knowledge": ("KNOWLEDGE", None),
+    "list_plans": ("PRODUCT_LIST", None),
+    "create_support_task": ("SUPPORT_TASK", None),
+}
+
+
+def access_event(
+    tool: str, args: dict[str, Any], result: dict[str, Any], actor: dict[str, str]
+) -> dict[str, Any]:
+    """RECORD_ACCESS (ADR-0009): which record the AI read for whom; DENIED when the owning service said no."""
+    resource_type, id_arg = _RESOURCE.get(tool, ("UNKNOWN_TOOL", None))
+    error = result.get("error") if isinstance(result, dict) else None
+    denied = error in ("FORBIDDEN", "NOT_FOUND", "UNKNOWN_TOOL", "INVALID_ARGUMENTS")
+    rows = result.get("items") if isinstance(result, dict) else None
+    detail: dict[str, Any] = {"tool": tool}
+    if error:
+        detail["error"] = str(error)
+    if isinstance(rows, list):
+        detail["records"] = len(rows)
+    return event_row(
+        "RECORD_ACCESS",
+        "DENIED" if denied else "ALLOWED",
+        **actor,
+        resource_type=resource_type,
+        resource_id=str(args.get(id_arg))[:64] if id_arg and args.get(id_arg) else None,
+        detail=detail,
+    )
+
+
 class AssistantService:
     def __init__(
         self,
@@ -98,6 +140,7 @@ class AssistantService:
         max_steps: int = 5,
         history_turns: int = 10,
         clock: Callable[[], datetime] = _now,
+        guardrails: GuardrailLog | None = None,
     ) -> None:
         self.store = store
         self.model = model
@@ -105,6 +148,7 @@ class AssistantService:
         self.max_steps = max_steps
         self.history_turns = history_turns
         self.clock = clock
+        self.guardrails = guardrails
 
     # ------------------------------------------------------------------------------------------- chat
 
@@ -118,15 +162,32 @@ class AssistantService:
     async def chat(self, principal: Principal, message: str, conversation_id: str | None) -> dict[str, Any]:
         conversation = await self._owned_conversation(principal, conversation_id) if conversation_id else None
         conv_id = conversation.id if conversation else uuid.uuid4()
-        masked = mask_pii(message.strip())
+        check = validate_prompt(message, max_chars=2000)
+        masked = check.masked
 
         tools_used: list[str] = []
         citations: dict[str, dict[str, str]] = {}
         task: dict[str, Any] | None = None
-        blocked = detect_prompt_injection(message)
+        blocked = not check.allowed
+        signals: list[str] = list(check.signals)
+        events: list[dict[str, Any]] = []
+        actor = {"actor_id": principal.sub, "actor_role": principal.role}
+        refs: set[str] = set()
+        amounts: set[int] = set()
+        collect_refs_and_amounts(masked, refs, set())  # ids the user typed may be echoed back
 
         if blocked:
-            log.warning("guardrail.prompt_injection")
+            log.warning("guardrail.prompt_blocked", code=check.code)
+            signals.append("PROMPT_BLOCKED")
+            events.append(
+                event_row(
+                    "PROMPT_BLOCKED",
+                    "BLOCKED",
+                    **actor,
+                    resource_type="ASSISTANT_CHAT",
+                    detail={"code": check.code, "signals": check.signals},
+                )
+            )
             reply = REFUSAL
         else:
             history = await self.store.history(conv_id, self.history_turns) if conversation else []
@@ -151,6 +212,20 @@ class AssistantService:
                 for call in answer.tool_calls:
                     outcome = await self.tools.run(call.name, call.arguments, principal, create_task)
                     tools_used.append(call.name)
+                    events.append(access_event(call.name, call.arguments, outcome.result, actor))
+                    collect_refs_and_amounts(outcome.result, refs, amounts)
+                    if flags := scan_untrusted(json.dumps(outcome.result, ensure_ascii=False)):
+                        signals.append("UNTRUSTED_CONTENT")
+                        events.append(
+                            event_row(
+                                "UNTRUSTED_CONTENT",
+                                "FLAGGED",
+                                **actor,
+                                resource_type="TOOL_RESULT",
+                                resource_id=call.name,
+                                detail={"signals": flags},
+                            )
+                        )
                     for c in outcome.citations:
                         citations.setdefault(c["documentId"], c)
                     if outcome.task is not None:
@@ -159,9 +234,49 @@ class AssistantService:
                         {"role": "tool", "tool_call_id": call.id, "content": json.dumps(outcome.result)}
                     )
             reply = reply or FALLBACK_REPLY
+            out = check_output(
+                reply,
+                known_refs=refs,
+                known_amounts=amounts,
+                system_prompt=SYSTEM_PROMPT.format(role=principal.role),
+            )
+            reply = out.text
+            signals += out.signals
+            if out.blocked:
+                events.append(
+                    event_row(
+                        "OUTPUT_BLOCKED",
+                        "BLOCKED",
+                        **actor,
+                        resource_type="ASSISTANT_REPLY",
+                        detail={"signals": out.signals},
+                    )
+                )
+            elif {"OUTPUT_PII", "UNVERIFIED_REFERENCE"} & set(out.signals):
+                events.append(
+                    event_row(
+                        "OUTPUT_REDACTED",
+                        "REDACTED",
+                        **actor,
+                        resource_type="ASSISTANT_REPLY",
+                        detail={"signals": out.signals, "count": len(out.unverified)},
+                    )
+                )
+            if "UNVERIFIED_AMOUNT" in out.signals:
+                events.append(
+                    event_row(
+                        "OUTPUT_UNVERIFIED",
+                        "FLAGGED",
+                        **actor,
+                        resource_type="ASSISTANT_REPLY",
+                        detail={"amounts": out.unverified[-5:]},
+                    )
+                )
 
         cites = list(citations.values())
         now = self.clock()
+        if self.guardrails is not None:
+            await self.guardrails.record_many(events)
         await self.store.save_turn(
             conversation=conversation,
             new_conversation=None
@@ -196,6 +311,7 @@ class AssistantService:
             "toolsUsed": tools_used,
             "task": task,
             "blocked": blocked,
+            "guardrails": sorted(set(signals)),
         }
 
     async def list_conversations(self, principal: Principal) -> list[dict[str, Any]]:

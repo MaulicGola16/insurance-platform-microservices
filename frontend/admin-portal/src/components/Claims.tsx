@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AiAssessment } from './AiAssessment';
+import { AiAssessment, Assessment } from './AiAssessment';
+import { ClaimTimeline } from './ClaimTimeline';
 import { downloadFile } from './files';
 import { date, rupees, shortId, statusClass } from './Records';
 import './admin-views.css';
@@ -55,6 +56,8 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [ai, setAi] = useState<Assessment | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const authHeader = { Authorization: `Bearer ${token}` };
 
@@ -78,6 +81,7 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
     setError('');
     setStatus('');
     setPending(null);
+    setAi(null);
     try {
       const response = await fetch(`${apiBase}/claims/${id}`, { headers: authHeader });
       if (!response.ok) throw new Error(await errorMessage(response));
@@ -109,6 +113,7 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
       setSelected({ ...updated, documents: selected.documents });
       setPending(null);
       setStatus(`${updated.claimNumber} is now ${label(updated.status)}.`);
+      setRefreshKey((n) => n + 1);
       await load();
       onChanged();
     } catch (reason) {
@@ -170,65 +175,76 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
             <h2>{selected.claimNumber} <span className={`pill ${statusClass(selected.status)}`}>{label(selected.status)}</span></h2>
             <button type="button" className="secondary" onClick={() => setSelected(null)}>Close</button>
           </div>
-          <dl className="claim-facts">
-            <div><dt>Claimed</dt><dd>{rupees(selected.claimedAmount)}</dd></div>
-            <div><dt>Approved</dt><dd>{rupees(selected.approvedAmount)}</dd></div>
-            <div><dt>Incident date</dt><dd>{date(selected.incidentDate)}</dd></div>
-            <div><dt>Policy</dt><dd><code>{selected.policyId}</code></dd></div>
-            <div><dt>Customer</dt><dd><code>{selected.customerId}</code></dd></div>
-            {selected.decisionReason && <div><dt>Decision reason</dt><dd>{selected.decisionReason}</dd></div>}
-          </dl>
-          <h3 className="subhead">Description</h3>
-          <p className="claim-description">{selected.description}</p>
+          <div className="claim-layout">
+            <div className="claim-main">
+              <dl className="claim-facts">
+                <div><dt>Claimed</dt><dd>{rupees(selected.claimedAmount)}</dd></div>
+                <div><dt>Approved</dt><dd>{rupees(selected.approvedAmount)}</dd></div>
+                <div><dt>Incident date</dt><dd>{date(selected.incidentDate)}</dd></div>
+                <div><dt>Product</dt><dd>{selected.productType ? label(selected.productType) : '—'}</dd></div>
+                <div><dt>Policy</dt><dd><code>{shortId(selected.policyId)}</code></dd></div>
+                {selected.decisionReason && <div><dt>Decision reason</dt><dd>{selected.decisionReason}</dd></div>}
+              </dl>
+              <h3 className="subhead">Description</h3>
+              <p className="claim-description">{selected.description}</p>
 
-          <h3 className="subhead">Documents ({selected.documents.length})</h3>
-          {selected.documents.length ? (
-            <ul className="doc-list">{selected.documents.map((d) => (
-              <li key={d.id}>
-                <span><b>{d.fileName}</b> <small className="muted">{label(d.docType || 'OTHER')} · {d.contentType} · {Math.max(1, Math.round(d.sizeBytes / 1024))} KB · {date(d.uploadedAt)}</small></span>
-                <button type="button" className="secondary" onClick={() => void download(d)} aria-label={`Download ${d.fileName}`}>Download</button>
-              </li>
-            ))}</ul>
-          ) : <p className="muted">The customer has not attached any documents.</p>}
-          {selected.requiredDocuments && selected.requiredDocuments.some((d) => !d.provided) && (
-            <p className="muted">Missing required: {selected.requiredDocuments.filter((d) => !d.provided).map((d) => d.label).join(', ')}</p>
-          )}
-
-          <AiAssessment
-            apiBase={apiBase} token={token} role={role} claim={selected} errorMessage={errorMessage}
-            onClaimUpdated={(updated) => {
-              const next = updated as Claim;
-              setSelected({ ...next, documents: next.documents?.length ? next.documents : selected.documents });
-              setStatus(`${next.claimNumber} is now ${label(next.status)}.`);
-              void load();
-              onChanged();
-            }}
-          />
-
-          {isAdmin ? (actions.length > 0 && (
-            <>
-              <h3 className="subhead">Manual decision</h3>
-              <div className="actions">
-                {actions.map((a) => (
-                  <button key={a} type="button" className={a === 'REJECTED' ? 'danger' : 'primary'} disabled={busy} aria-pressed={pending === a} onClick={() => setPending(a)}>{ACTION_LABEL[a]}</button>
-                ))}
-              </div>
-              {pending && (
-                <form className="decision-form" onSubmit={(event) => void decide(event)}>
-                  {pending === 'APPROVED' && (
-                    <label>Approved amount (₹)<input name="approvedAmount" type="number" min="1" step="1" max={selected.claimedAmount / 100} defaultValue={selected.claimedAmount / 100} required /></label>
-                  )}
-                  {(pending === 'APPROVED' || pending === 'REJECTED') && (
-                    <label>Reason (visible to the customer)<textarea name="reason" minLength={3} maxLength={1000} required /></label>
-                  )}
-                  <div className="actions">
-                    <button type="submit" className={pending === 'REJECTED' ? 'danger' : 'primary'} disabled={busy}>{busy ? 'Saving…' : `Confirm: ${ACTION_LABEL[pending]}`}</button>
-                    <button type="button" className="secondary" onClick={() => setPending(null)} disabled={busy}>Cancel</button>
-                  </div>
-                </form>
+              <h3 className="subhead">Documents ({selected.documents.length})</h3>
+              {selected.documents.length ? (
+                <ul className="doc-list">{selected.documents.map((d) => (
+                  <li key={d.id}>
+                    <span><b>{d.fileName}</b> <small className="muted">{label(d.docType || 'OTHER')} · {Math.max(1, Math.round(d.sizeBytes / 1024))} KB · {date(d.uploadedAt)}</small></span>
+                    <button type="button" className="secondary" onClick={() => void download(d)} aria-label={`Download ${d.fileName}`}>Download</button>
+                  </li>
+                ))}</ul>
+              ) : <p className="muted">No documents attached.</p>}
+              {selected.requiredDocuments && selected.requiredDocuments.some((d) => !d.provided) && (
+                <p className="muted">Missing required: {selected.requiredDocuments.filter((d) => !d.provided).map((d) => d.label).join(', ')}</p>
               )}
-            </>
-          )) : <p className="muted">Read-only: only admins can decide claims.</p>}
+
+              <AiAssessment
+                apiBase={apiBase} token={token} role={role} claim={selected} errorMessage={errorMessage} onLoaded={setAi}
+                onClaimUpdated={(updated) => {
+                  const next = updated as Claim;
+                  setSelected({ ...next, documents: next.documents?.length ? next.documents : selected.documents });
+                  setStatus(`${next.claimNumber} is now ${label(next.status)}.`);
+                  setRefreshKey((n) => n + 1);
+                  void load();
+                  onChanged();
+                }}
+              />
+            </div>
+
+            <div className="claim-side" role="region" aria-label="Decision and timeline">
+              <div className="side-card">
+                <h3 className="side-title">Decision</h3>
+                {isAdmin ? (actions.length > 0 ? (
+                  <>
+                    <div className="actions">
+                      {actions.map((a) => (
+                        <button key={a} type="button" className={a === 'REJECTED' ? 'danger' : 'primary'} disabled={busy} aria-pressed={pending === a} onClick={() => setPending(a)}>{ACTION_LABEL[a]}</button>
+                      ))}
+                    </div>
+                    {pending && (
+                      <form className="decision-form" onSubmit={(event) => void decide(event)}>
+                        {pending === 'APPROVED' && (
+                          <label>Approved amount (₹)<input name="approvedAmount" type="number" min="1" step="1" max={selected.claimedAmount / 100} defaultValue={(ai?.suggestedAmount ?? selected.claimedAmount) / 100} required /></label>
+                        )}
+                        {pending === 'APPROVED' && ai?.suggestedAmount != null && <small className="muted">Pre-filled with the AI suggestion; the amount is your decision.</small>}
+                        {(pending === 'APPROVED' || pending === 'REJECTED') && (
+                          <label>Reason (visible to the customer)<textarea name="reason" minLength={3} maxLength={1000} required /></label>
+                        )}
+                        <div className="actions">
+                          <button type="submit" className={pending === 'REJECTED' ? 'danger' : 'primary'} disabled={busy}>{busy ? 'Saving…' : `Confirm: ${ACTION_LABEL[pending]}`}</button>
+                          <button type="button" className="secondary" onClick={() => setPending(null)} disabled={busy}>Cancel</button>
+                        </div>
+                      </form>
+                    )}
+                  </>
+                ) : <p className="muted">No further decision: the claim is {label(selected.status)}.</p>) : <p className="muted">Read-only: only admins can decide claims.</p>}
+              </div>
+              <ClaimTimeline apiBase={apiBase} token={token} role={role} claimId={selected.id} refreshKey={refreshKey} errorMessage={errorMessage} />
+            </div>
+          </div>
         </section>
       )}
     </div>

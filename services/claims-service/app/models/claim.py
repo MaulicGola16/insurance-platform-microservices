@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Date, DateTime, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -52,8 +52,9 @@ class ClaimAssessmentRow(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     claim_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("claims.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(16), default="PENDING")  # PENDING | COMPLETED | FAILED
-    recommendation: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    confidence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recommendation: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    confidence: Mapped[int | None] = mapped_column(Integer, nullable=True)  # v1 rows only (0-100)
+    confidence_band: Mapped[str | None] = mapped_column(String(8), nullable=True)  # v2: LOW | MEDIUM | HIGH
     suggested_amount: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -69,3 +70,21 @@ class ClaimAssessmentRow(Base):
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ClaimEventRow(Base):
+    """Claim timeline (BR-19): filing, documents, review start, status changes and notes.
+
+    Rows with visible_to_customer=False are internal (staff only)."""
+
+    __tablename__ = "claim_events"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    claim_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("claims.id", ondelete="CASCADE"), index=True)
+    # FILED | DOCUMENT_ADDED | REVIEW_STARTED | STATUS_CHANGED | INFO_REQUESTED | NOTE
+    kind: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visible_to_customer: Mapped[bool] = mapped_column(Boolean, default=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    actor_role: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

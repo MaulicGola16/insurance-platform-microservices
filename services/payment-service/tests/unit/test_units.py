@@ -16,6 +16,14 @@ async def test_mock_gateway_outcomes():
     ok = await g.charge(100, "INR", "tok_mock_success")
     assert ok.ok and ok.ref.startswith("mock_ch_")
     assert (await g.charge(100, "INR", "tok_mock_fail")).failure_reason == "CARD_DECLINED"
+    for token, reason in (
+        ("tok_mock_declined", "CARD_DECLINED"),
+        ("tok_mock_insufficient_funds", "INSUFFICIENT_FUNDS"),
+        ("tok_mock_expired_card", "EXPIRED_CARD"),
+        ("tok_mock_incorrect_cvc", "INCORRECT_CVC"),
+    ):
+        result = await g.charge(100, "INR", token)
+        assert (result.ok, result.failure_reason) == (False, reason)
     assert (await g.charge(100, "INR", "4111111111111111")).failure_reason == "INVALID_TOKEN"
     refund = await g.refund("mock_ch_x", 10)
     assert refund.ok and refund.ref.startswith("mock_rf_")

@@ -29,7 +29,9 @@ Stack (ADR-0004): **every backend service is Python 3.14 + FastAPI**, **PostgreS
 | payment-service | 8082 | Python / FastAPI | PostgreSQL `payment_db` | `services/payment-service` |
 | rag-service | 8004 | Python / FastAPI + Azure OpenAI | PostgreSQL `rag_db` + pgvector | `services/rag-service` |
 | agent-service | 8005 | Python / FastAPI + Azure OpenAI (tools) | PostgreSQL `agent_db` | `services/agent-service` |
+| kyc-service | 8006 | Python / FastAPI + Azure OpenAI (vision) | PostgreSQL `kyc_db` + Blob | `services/kyc-service` |
 
+KYC + cover eligibility: ADR-0008. AI guardrails (shared `ai_guardrails.py` / `guardrail_events.py`, keep copies identical — `python scripts/check-shared-modules.py`): ADR-0009.
 AI (ADR-0005): Azure OpenAI on Microsoft Foundry via `AZURE_OPENAI_*` env vars (root `.env`); empty endpoint → deterministic local fallback, which is what all tests use. Never call Azure from tests.
 Infra: PostgreSQL + pgvector (host port 55432 → avoids a local PG on 5432), Redis 6379, RabbitMQ 5672 (UI 15672), MailHog SMTP 1025 (UI 8025).
 Public traffic: `http://localhost:8080/api/<service-prefix>/...` only.

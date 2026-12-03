@@ -6,7 +6,10 @@ info:
     Premium payments and refunds through a gateway adapter (mock gateway locally).
     The amount is always read from policy-service, never accepted from the client.
     Raw card data never reaches this service — the frontend sends a gateway token.
-    Mock tokens: tok_mock_success → SUCCEEDED, tok_mock_fail → FAILED.
+    Mock tokens: tok_mock_success → SUCCEEDED; tok_mock_fail / tok_mock_declined → FAILED CARD_DECLINED,
+    tok_mock_insufficient_funds → INSUFFICIENT_FUNDS, tok_mock_expired_card → EXPIRED_CARD,
+    tok_mock_incorrect_cvc → INCORRECT_CVC. The portal checkout maps published test cards to these tokens in the
+    browser; card numbers never reach the platform.
 servers:
   - url: http://localhost:8080/api
     description: via api-gateway
@@ -146,7 +149,7 @@ components:
         method: { type: string, enum: [CARD, UPI, NETBANKING] }
         status: { type: string, enum: [PENDING, SUCCEEDED, FAILED] }
         gatewayRef: { type: string, nullable: true }
-        failureReason: { type: string, nullable: true }
+        failureReason: { type: string, nullable: true, enum: [CARD_DECLINED, INSUFFICIENT_FUNDS, EXPIRED_CARD, INCORRECT_CVC, INVALID_TOKEN, GATEWAY_TIMEOUT, null] }
         refundedAmount: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }

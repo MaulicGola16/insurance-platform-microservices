@@ -53,6 +53,7 @@ def test_route_table_matches_architecture():
         "/api/notifications",
         "/api/knowledge",
         "/api/assistant",
+        "/api/kyc",
     ]
 
 

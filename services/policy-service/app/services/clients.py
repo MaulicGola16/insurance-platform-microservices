@@ -1,4 +1,4 @@
-"""Outbound calls to auth-service and quote-service (plan.md "Integrations"). 2 s timeouts."""
+"""Outbound calls to auth-service, quote-service and kyc-service (plan.md "Integrations"). 2 s timeouts."""
 
 import asyncio
 import time
@@ -29,6 +29,7 @@ class QuoteData:
     term_months: int
     total_premium: int
     currency: str
+    age: int | None = None  # quoted age (age-rated products)
 
     @classmethod
     def of(cls, q: dict[str, Any]) -> "QuoteData":
@@ -43,6 +44,7 @@ class QuoteData:
             term_months=int(q["inputs"]["termMonths"]),
             total_premium=int(q["totalPremium"]),
             currency=q.get("currency", "INR"),
+            age=q["inputs"].get("age") if isinstance(q["inputs"].get("age"), int) else None,
         )
 
 
@@ -64,10 +66,12 @@ class Clients:
         quote_url: str,
         client_id: str,
         client_secret: str,
+        kyc_url: str = "",
     ) -> None:
         self.http = http
         self.auth_url = auth_url.rstrip("/")
         self.quote_url = quote_url.rstrip("/")
+        self.kyc_url = kyc_url.rstrip("/")
         self.client_id = client_id
         self.client_secret = client_secret
         self._token: str | None = None
@@ -127,6 +131,28 @@ class Clients:
         if resp.status_code != 200:
             raise _quote_error(resp.status_code)
         return QuoteData.of(resp.json())
+
+    async def eligibility(self, customer_id: str, quote: QuoteData) -> dict[str, Any]:
+        """ADR-0008: may this customer hold `quote.sum_insured` of this product? Fails closed (503)."""
+        if not self.kyc_url:
+            return {"eligible": True, "reasons": []}
+        token = await self.service_token()
+        params: dict[str, Any] = {"productType": quote.product_type, "sumInsured": quote.sum_insured}
+        if quote.age is not None:
+            params["age"] = quote.age
+        try:
+            resp = await self.http.get(
+                f"{self.kyc_url}/internal/kyc/{customer_id}/eligibility",
+                params=params,
+                headers=self._headers(token),
+            )
+        except httpx.HTTPError as e:
+            raise errors.dependency_unavailable("kyc-service") from e
+        if resp.status_code != 200:
+            log.error("kyc_eligibility_failed", status=resp.status_code)
+            raise errors.dependency_unavailable("kyc-service")
+        body: dict[str, Any] = resp.json()
+        return body
 
     async def is_assigned(self, customer_id: str, agent_token: str) -> bool:
         """BR-2: auth-service answers 200 to an AGENT only for an assigned customer."""

@@ -42,6 +42,14 @@ class StatusRequest(BaseModel):
     reason: str | None = None
 
 
+class NoteRequest(BaseModel):
+    """Status note on the claim timeline (BR-19)."""
+
+    model_config = ConfigDict(extra="forbid")
+    note: str = Field(min_length=2, max_length=1000)
+    visibleToCustomer: bool = True
+
+
 class AssessmentReviewRequest(BaseModel):
     """Human decision on an AI verdict (ADR-0007)."""
 

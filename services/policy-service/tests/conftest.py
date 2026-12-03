@@ -138,6 +138,10 @@ class Upstreams:
     def __init__(self) -> None:
         self.quotes: dict[str, dict[str, Any]] = {}
         self.quote_down = False
+        self.kyc_down = False
+        self.kyc_requests: list[dict[str, str]] = []
+        # customer id -> reasons; anyone not listed is eligible
+        self.ineligible: dict[str, list[dict[str, str]]] = {}
         self.calls: list[str] = []
 
     def add_quote(
@@ -176,6 +180,14 @@ class Upstreams:
                 "sub"
             ]
             return httpx.Response(200 if ASSIGNMENTS.get(customer) == agent else 403, json={})
+        if path.startswith("/internal/kyc/") and path.endswith("/eligibility"):
+            if self.kyc_down:
+                return httpx.Response(503)
+            assert request.headers["authorization"] == "Bearer svc-token"
+            customer = path.split("/")[3]
+            self.kyc_requests.append({"customer": customer, **dict(request.url.params)})
+            reasons = self.ineligible.get(customer, [])
+            return httpx.Response(200, json={"eligible": not reasons, "reasons": reasons})
         if self.quote_down:
             raise httpx.ConnectError("quote-service down")
         if path.startswith("/internal/quotes/") and path.endswith("/consume"):
@@ -223,6 +235,7 @@ async def ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> 
         log_level="WARNING",
         auth_service_url="http://auth",
         quote_service_url="http://quote",
+        kyc_service_url="http://kyc",
         documents_dir=str(tmp_path / "docs"),
         service_client_secret="test-secret",
     )

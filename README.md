@@ -45,7 +45,7 @@ All public traffic goes through the gateway at `http://localhost:8080/api/<servi
 | Service | Port | Responsibility | Datastore |
 |---|---|---|---|
 | [customer-portal](frontend/customer-portal) | 5173 | Catalog, quotes, policies (PDF download), payments, claims with documents, AI chat | – |
-| [admin-portal](frontend/admin-portal) | 5174 | Operations tables, claims review, knowledge base, AI escalations | – |
+| [admin-portal](frontend/admin-portal) | 5174 | Operations tables, claims and KYC review, AI guardrails, knowledge base, AI escalations | – |
 | [api-gateway](services/api-gateway) | 8080 | Routing, JWT verification, rate limits, CORS, correlation IDs | Redis |
 | [auth-service](services/auth-service) | 3001 | Signup/login, RS256 JWTs + JWKS, refresh rotation, service tokens | `auth_db` |
 | [catalog-service](services/catalog-service) | 3002 | Products, plans, add-ons, versioned premium rules | `catalog_db` |
@@ -56,6 +56,7 @@ All public traffic goes through the gateway at `http://localhost:8080/api/<servi
 | [claims-service](services/claims-service) | 8003 | File claims, documents, AI pre-assessment + human review workflow | `claims_db` + Blob |
 | [rag-service](services/rag-service) | 8004 | Knowledge base, embeddings, grounded answers with citations | `rag_db` (pgvector) + Blob |
 | [agent-service](services/agent-service) | 8005 | Tool-calling AI assistant with guardrails and human escalation | `agent_db` |
+| [kyc-service](services/kyc-service) | 8006 | KYC: ID pattern + keyword checks, AI document read-out, admin approval; cover eligibility | `kyc_db` + Blob |
 
 Infrastructure: PostgreSQL 16 + pgvector (host port **55432**), Redis 6379, RabbitMQ 5672 (UI 15672), MailHog SMTP 1025 (UI 8025).
 
@@ -143,7 +144,7 @@ AZURE_STORAGE_CONTAINER_KNOWLEDGE=knowledge-documents
 After editing `.env`, recreate the affected services:
 
 ```bash
-docker compose -f infra/docker-compose.yml --env-file .env up -d policy-service claims-service rag-service agent-service
+docker compose -f infra/docker-compose.yml --env-file .env up -d policy-service claims-service rag-service agent-service kyc-service
 ```
 
 ---
@@ -155,13 +156,29 @@ docker compose -f infra/docker-compose.yml --env-file .env up -d policy-service 
 - Download the policy schedule PDF
 - File claims, attach typed supporting documents against a per-product checklist (PDF/JPEG/PNG, up to 10 MB, 5 per claim), and **submit them for review**. The customer sees progress only, never the AI's verdict.
 - AI assistant that answers from your own policies and the knowledge base, with sources
+- **KYC**: enter name, date of birth and ID (PAN / Aadhaar / passport / driving licence / voter ID), upload ID and optional income / address proof, submit. Needed to file claims and to buy cover above ₹1,00,000.
 
 **Admin / agent portal**
 - Tables for catalog, policies (with PDF), payments and notifications (recipients masked)
 - Claims queue: filter by status, view documents, and move a claim through *Start review → Approve (amount + reason) / Reject (reason) → Mark paid*. Admins decide; agents see a read-only view.
 - **AI claim assessment, human in the loop** ([ADR-0007](specs/adr/0007-ai-claim-assessment-human-in-the-loop.md)): gpt-4.1-mini reads the bills, reports and photos, checks them against the policy rules and wording, and recommends *approve / reject / needs more info*. It gives a confidence score, a suggested amount, red flags and findings for each document. The AI never changes a claim. An admin **accepts** the verdict, which applies it, or **overrides** it with a note and decides manually. Verdicts go stale if documents change afterwards.
+- **KYC reviews** ([ADR-0008](specs/adr/0008-kyc-verification-and-cover-eligibility.md)): per document the keyword checks (issuer markers, specimen words), pattern checks (ID number, date of birth, name, income) and the AI read-out; the admin approves (optionally marking income verified), rejects or asks for a resubmission.
+- **AI guardrails dashboard** ([ADR-0009](specs/adr/0009-ai-guardrails.md)): blocked prompts, instructions found in documents, every record an AI flow read (allowed / denied), redacted or blocked replies and rejected model output — across the assistant, knowledge Q&A, claim assessment and KYC.
 - Knowledge base: upload PDF/TXT/Markdown, download originals, delete, re-index embeddings
 - AI escalations raised by the assistant for human follow-up
+
+**Cover eligibility** (enforced by policy-service at purchase, rules owned by kyc-service):
+
+| Sum insured | Needs |
+|---|---|
+| up to ₹1,00,000 | nothing |
+| ₹1,00,000 – ₹5,00,000 | verified KYC; the quoted age must match the verified date of birth |
+| above ₹5,00,000 | also verified income; cover ≤ 10× income (health) / 20× (life) |
+
+**AI guardrails** (all four AI flows): prompt validation (Unicode normalisation, hidden characters, injection and
+jailbreak patterns incl. base64-encoded ones, length / repetition limits, PII masking) → record access through the
+owning service with the caller's rights, logged → response validation (strict schemas, PII masking, system-prompt leak
+blocking, ids and amounts must come from the records the AI was given, domain rules override the model).
 
 **Claim states:** `SUBMITTED → UNDER_REVIEW → APPROVED | REJECTED`, `APPROVED → PAID` (a claim can also be rejected straight from `SUBMITTED`).
 
@@ -224,6 +241,8 @@ scripts/             helper scripts (AI DB creation, security scans)
 | [0005](specs/adr/0005-ai-services-azure-openai-pgvector.md) | AI services on Azure OpenAI + pgvector |
 | [0006](specs/adr/0006-document-storage-azure-blob.md) | Document storage on Azure Blob |
 | [0007](specs/adr/0007-ai-claim-assessment-human-in-the-loop.md) | AI claim assessment with a human in the loop |
+| [0008](specs/adr/0008-kyc-verification-and-cover-eligibility.md) | KYC verification and sum-insured eligibility |
+| [0009](specs/adr/0009-ai-guardrails.md) | AI guardrails: prompt validation, record access audit, response validation |
 
 ---
 

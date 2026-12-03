@@ -34,6 +34,6 @@ pip-audit -r requirements.txt
 - The agent never cancels, refunds or edits anything; it creates an `OPEN` task. Customers' tasks get `assignedAgentId` from the JWT `agentId` claim; an AGENT's task is assigned to that agent; ADMIN's to nobody.
 - Model-supplied ids must match `^[A-Za-z0-9-]{1,64}$` before they go into an upstream path.
 - Tool results are flattened (nested objects such as `nominee`, `documents` dropped) and capped at 4 KB.
-- PII is masked (`guardrails.mask_pii`) before the message reaches the model, the DB or the audit log; UUIDs, `POL-…` and `CLM-…` numbers are preserved. Prompt-injection hits are refused without calling the model or tools and audited with `flagged=true`.
+- PII is masked (`ai_guardrails.validate_prompt`, ADR-0009) before the message reaches the model, the DB or the audit log; UUIDs, `POL-…` and `CLM-…` numbers are preserved. Prompt-injection hits are refused without calling the model or tools and audited with `flagged=true`.
 - The final step offers no tools, so the loop always ends with a text answer (`AGENT_MAX_STEPS`).
 - Never log prompts, replies, user text or the API key.

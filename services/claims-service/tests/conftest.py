@@ -123,6 +123,8 @@ class Upstreams:
             MOTOR_POLICY: policy_body(MOTOR_POLICY, "MOTOR"),
         }
         self.policy_down = False
+        self.kyc_down = False
+        self.unverified: set[str] = set()  # customers whose KYC is not VERIFIED
         self.searches: list[dict[str, Any]] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -135,6 +137,16 @@ class Upstreams:
             assert request.headers["authorization"] == "Bearer svc-token"
             body = self.policies.get(path.rsplit("/", 1)[1])
             return httpx.Response(200, json=body) if body else httpx.Response(404)
+        if path.startswith("/internal/kyc/"):
+            if self.kyc_down:
+                return httpx.Response(503)
+            assert request.headers["authorization"] == "Bearer svc-token"
+            customer = path.rsplit("/", 1)[1]
+            verified = customer not in self.unverified
+            return httpx.Response(200, json={"customerId": customer, "verified": verified,
+                                             "status": "VERIFIED" if verified else "IN_PROGRESS",
+                                             "fullName": "Asha Rao" if verified else None,
+                                             "dateOfBirth": "1990-03-14" if verified else None})
         if path == "/knowledge/search":
             self.searches.append({"auth": request.headers.get("authorization"), "body": request.read().decode()})
             return httpx.Response(200, json={"results": [
@@ -151,12 +163,12 @@ class Ctx:
 async def ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> Any:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE claim_assessments, claim_documents, claims CASCADE"))
+        await conn.execute(text("TRUNCATE claim_events, claim_assessments, claim_documents, claims, guardrail_event CASCADE"))
     upstreams = Upstreams()
     http = httpx.AsyncClient(transport=httpx.MockTransport(upstreams.handler))
     settings = Settings(
         database_url=database_url, log_level="WARNING", service_client_secret="test-secret",
-        auth_base_url="http://auth", policy_service_url="http://policy", rag_service_url="http://rag",
+        auth_base_url="http://auth", policy_service_url="http://policy", rag_service_url="http://rag", kyc_service_url="http://kyc",
         document_storage_path=str(tmp_path / "docs"),
     )
     c: Any = Ctx()

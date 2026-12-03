@@ -24,7 +24,8 @@ Collect policy premiums and issue refunds through a payment-gateway adapter (a d
 - **BR-5** Payment lifecycle: row inserted `PENDING` → gateway `charge` → `SUCCEEDED` (with `gatewayRef`) or `FAILED` (with `failureReason`). A declined charge is still a **201** with `status = FAILED`.
 - **BR-6** **Gateway adapter**: all calls go through the `PaymentGateway` interface (`charge`, `refund`). The `mock` implementation is selected by config:
   - `tok_mock_success` → success, `gatewayRef = mock_ch_<uuid>`;
-  - `tok_mock_fail` → failure `CARD_DECLINED`;
+  - `tok_mock_fail` / `tok_mock_declined` → failure `CARD_DECLINED`; `tok_mock_insufficient_funds` →
+    `INSUFFICIENT_FUNDS`; `tok_mock_expired_card` → `EXPIRED_CARD`; `tok_mock_incorrect_cvc` → `INCORRECT_CVC`;
   - any other token → failure `INVALID_TOKEN`.
   Mock refunds always succeed (`mock_rf_<uuid>`). Gateway timeout (5 s) → payment `FAILED` with `GATEWAY_TIMEOUT`.
 - **BR-7** Outcome events: `SUCCEEDED` → `PaymentSucceeded`; `FAILED` → `PaymentFailed` with `attemptNumber` = number of payments for that policy so far. Written via the outbox in the same transaction as the status update.

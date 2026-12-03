@@ -32,7 +32,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (
     String(url).endsWith('/assessments/latest')
       ? Promise.resolve(json({ detail: 'ASSESSMENT_NOT_FOUND' }, 404))
-      : fetchMock(url, init)
+      : String(url).endsWith('/timeline')
+        ? Promise.resolve(json({ items: [{ id: 'e1', kind: 'FILED', status: 'SUBMITTED', note: null, createdAt: '2026-12-02T00:00:00Z', actorRole: 'CUSTOMER' }] }))
+        : fetchMock(url, init)
   ));
 });
 afterEach(() => vi.unstubAllGlobals());

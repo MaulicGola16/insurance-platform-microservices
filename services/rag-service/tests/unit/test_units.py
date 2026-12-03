@@ -9,7 +9,7 @@ import pytest
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.services import llm
-from app.services.guardrails import detect_prompt_injection, mask_pii
+from app.services.ai_guardrails import detect_prompt_injection, mask_pii
 from app.services.ingestion import chunk_text, extract_text, normalise
 from app.services.knowledge_service import cited_blocks, excerpt
 from tests.pdf import make_pdf

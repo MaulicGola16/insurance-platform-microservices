@@ -14,7 +14,8 @@ from app.api import health, knowledge
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
-from app.core.security import JwksKeyResolver, JwtVerifier, KeyResolver
+from app.core.security import JwksKeyResolver, JwtVerifier, KeyResolver, require_admin
+from app.services import guardrail_events
 from app.services.knowledge_service import KnowledgeService
 from app.services.llm import Answerer, Embedder, build_models
 from app.services.object_store import ObjectStore, build_store, prepare
@@ -90,12 +91,14 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     app.state.settings = settings
     app.state.engine = engine
     app.state.knowledge = knowledge_service
+    app.state.guardrails = knowledge_service.guardrails
     app.state.store = store
     app.state.verifier = JwtVerifier(resolver, settings.jwt_issuer, settings.jwt_audience)
 
     app.add_middleware(CorrelationIdMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(guardrail_events.build_router("/knowledge/guardrail-events", require_admin))
     app.include_router(knowledge.router)
     log.info("storage.mode", backend=store.backend)
     log.info("llm.mode", mode="AZURE_OPENAI" if settings.use_azure else "LOCAL_FALLBACK")

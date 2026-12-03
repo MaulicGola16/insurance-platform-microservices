@@ -23,6 +23,7 @@ services:
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
       RAG_DB_PASSWORD: ${RAG_DB_PASSWORD}
       AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD}
+      KYC_DB_PASSWORD: ${KYC_DB_PASSWORD}
       READONLY_AGENT_PASSWORD: ${READONLY_AGENT_PASSWORD}
     # host port 55432 (not 5432) so it never clashes with a locally installed PostgreSQL
     ports: ["127.0.0.1:${PG_HOST_PORT:-55432}:5432"]
@@ -123,6 +124,7 @@ services:
       NOTIFICATION_URL: http://notification-service:8002
       RAG_URL: http://rag-service:8004
       AGENT_URL: http://agent-service:8005
+      KYC_URL: http://kyc-service:8006
       AUTH_JWKS_URL: http://auth-service:3001/.well-known/jwks.json
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
@@ -186,6 +188,7 @@ services:
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE}
       SERVICE_CLIENT_ID: policy-service
+      KYC_SERVICE_URL: http://kyc-service:8006   # policy BR-16: cover eligibility (ADR-0008)
       SERVICE_CLIENT_SECRET: ${POLICY_SERVICE_CLIENT_SECRET}
       DOCUMENTS_DIR: /data/policy-documents
       AZURE_STORAGE_ACCOUNT_NAME: ${AZURE_STORAGE_ACCOUNT_NAME:-}
@@ -301,6 +304,7 @@ services:
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
       AZURE_OPENAI_CHAT_DEPLOYMENT: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-gpt-4.1-mini}
       RAG_SERVICE_URL: http://rag-service:8004
+      KYC_SERVICE_URL: http://kyc-service:8006   # claims BR-16: verified KYC to file a claim (ADR-0008)
     volumes:
       - claims-docs:/data/claim-documents
     ports: ["127.0.0.1:8003:8003"]
@@ -308,6 +312,34 @@ services:
       postgres: { condition: service_healthy }
       auth-service: { condition: service_started }
       policy-service: { condition: service_started }
+    networks: [backend]
+
+  kyc-service:
+    restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
+    build: ../services/kyc-service
+    environment:
+      PORT: 8006
+      LOG_LEVEL: INFO
+      DATABASE_URL: postgresql+asyncpg://kyc_svc:${KYC_DB_PASSWORD}@postgres:5432/kyc_db
+      AUTH_JWKS_URL: http://auth-service:3001/.well-known/jwks.json
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      KYC_ID_PEPPER: ${KYC_ID_PEPPER}
+      DOCUMENT_STORAGE_PATH: /data/kyc-documents
+      AZURE_STORAGE_ACCOUNT_NAME: ${AZURE_STORAGE_ACCOUNT_NAME:-}
+      AZURE_STORAGE_ACCOUNT_KEY: ${AZURE_STORAGE_ACCOUNT_KEY:-}
+      AZURE_STORAGE_BLOB_ENDPOINT: ${AZURE_STORAGE_BLOB_ENDPOINT:-}
+      AZURE_STORAGE_CONTAINER: ${AZURE_STORAGE_CONTAINER_KYC:-kyc-documents}
+      # AI document check (ADR-0008); empty endpoint = pattern / keyword checks only. An admin always decides.
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      AZURE_OPENAI_CHAT_DEPLOYMENT: ${AZURE_OPENAI_CHAT_DEPLOYMENT:-gpt-4.1-mini}
+    volumes:
+      - kyc-docs:/data/kyc-documents
+    ports: ["127.0.0.1:8006:8006"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      auth-service: { condition: service_started }
     networks: [backend]
 
   # --- AI services (ADR-0005) ---------------------------------------------
@@ -393,6 +425,7 @@ volumes:
   redis-data:
   rabbitmq-data:
   policy-docs:
+  kyc-docs:
   claims-docs:
   knowledge-docs:
 

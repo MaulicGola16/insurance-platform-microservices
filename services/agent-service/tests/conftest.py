@@ -248,7 +248,7 @@ def upstreams() -> Upstreams:
 async def make_ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, upstreams: Upstreams) -> Any:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE conversation, message, agent_task, agent_audit"))
+        await conn.execute(text("TRUNCATE conversation, message, agent_task, agent_audit, guardrail_event"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(upstreams.handler))
     clients: list[httpx.AsyncClient] = []
 

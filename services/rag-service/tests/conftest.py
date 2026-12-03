@@ -132,7 +132,7 @@ class StaticResolver:
 async def ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, tmp_path: Path) -> Any:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE document, chunk, rag_audit CASCADE"))
+        await conn.execute(text("TRUNCATE document, chunk, rag_audit, guardrail_event CASCADE"))
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
     settings = Settings(
         database_url=database_url, log_level="WARNING", document_storage_path=str(tmp_path / "docs")

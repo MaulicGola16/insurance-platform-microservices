@@ -79,6 +79,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
         settings.quote_service_url,
         settings.service_client_id,
         settings.service_client_secret,
+        settings.kyc_service_url,
     )
     policy_service = PolicyService(
         sessions, clients, documents, settings.unpaid_timeout_hours, settings.grace_days, clock

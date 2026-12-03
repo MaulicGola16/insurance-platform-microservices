@@ -25,6 +25,13 @@ async def require_user(request: Request) -> Principal:
         raise HTTPException(status_code=403, detail="Forbidden")
     return Principal(sub=str(claims["sub"]), role=str(role))
 
+async def require_admin(request: Request) -> Principal:
+    principal = await require_user(request)
+    if principal.role != "ADMIN":
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return principal
+
+
 class JwtVerifier:
     def __init__(self, jwks_url: str, issuer: str, audience: str):
         self.client = jwt.PyJWKClient(jwks_url, cache_keys=True, lifespan=600)

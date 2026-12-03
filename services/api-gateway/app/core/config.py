@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     notification_url: str = "http://notification-service:8002"
     rag_url: str = "http://rag-service:8004"
     agent_url: str = "http://agent-service:8005"
+    kyc_url: str = "http://kyc-service:8006"
 
     auth_jwks_url: str = "http://auth-service:3001/.well-known/jwks.json"
     jwt_issuer: str = "insurance-auth"
@@ -58,6 +59,7 @@ class Settings(BaseSettings):
         "notification_url",
         "rag_url",
         "agent_url",
+        "kyc_url",
         "auth_jwks_url",
     )
     @classmethod
@@ -78,6 +80,7 @@ class Settings(BaseSettings):
             "notification": self.notification_url,
             "rag": self.rag_url,
             "agent": self.agent_url,
+            "kyc": self.kyc_url,
         }
 
     @property

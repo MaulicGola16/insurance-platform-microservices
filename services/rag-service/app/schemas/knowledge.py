@@ -82,4 +82,5 @@ class AnswerOut(_Out):
     answer: str
     citations: list[Citation]
     grounded: bool
+    guardrails: list[str] = []
     model: str

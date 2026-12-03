@@ -41,3 +41,13 @@ affect customers financially, so the final decision must always be made by a per
   rejects SERVICE tokens), so a customer-triggered assessment sees only PUBLIC wording.
 - New dependency in claims-service: `pypdf` (BSD, already used by rag-service).
 - Not in scope: auto-approval of any amount, fraud scoring models, OCR for scanned PDFs, PDF page rendering.
+
+## Amendment (2026-12-03): assessment v2
+- Findings are evidence statements with a stance and **cited sources**; the system removes citations of anything the
+  model was not given, so the officer can check every claim against a document, the rules or a policy clause.
+- Confidence is shown as a band (LOW / MEDIUM / HIGH) rather than a falsely precise percentage.
+- `INSUFFICIENT_EVIDENCE` lets the model say the material supports no conclusion.
+- Claim history is context only (fairness): a rejection resting only on history is downgraded.
+- The decision moves to a side panel with the AI's amount pre-filled; officers add status notes the customer sees on a
+  claim timeline.
+

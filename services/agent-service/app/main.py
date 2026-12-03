@@ -8,14 +8,16 @@ from datetime import datetime
 import httpx
 import structlog
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from app.api import assistant, health
 from app.core.config import Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import CorrelationIdMiddleware, configure_logging
-from app.core.security import JwksKeyResolver, JwtVerifier, KeyResolver
+from app.core.security import JwksKeyResolver, JwtVerifier, KeyResolver, require_admin
+from app.services import guardrail_events
 from app.services.agent import AssistantService
+from app.services.guardrail_events import GuardrailLog
 from app.services.llm import AzureOpenAIChat, ChatModel, LocalChatModel
 from app.services.store import Store
 from app.services.tools import ToolRunner
@@ -59,6 +61,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     resolver = deps.key_resolver or JwksKeyResolver(settings.auth_jwks_url, settings.http_timeout_seconds)
     model = deps.model or build_model(settings, llm_http)
 
+    glog = GuardrailLog(async_sessionmaker(engine, expire_on_commit=False), "agent-service")
     kwargs = {"clock": deps.clock} if deps.clock else {}
     service = AssistantService(
         Store(engine),
@@ -66,6 +69,7 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
         ToolRunner(http, settings),
         max_steps=settings.agent_max_steps,
         history_turns=settings.conversation_history_turns,
+        guardrails=glog,
         **kwargs,
     )
 
@@ -86,11 +90,13 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     app.state.settings = settings
     app.state.engine = engine
     app.state.assistant = service
+    app.state.guardrails = glog
     app.state.verifier = JwtVerifier(resolver, settings.jwt_issuer, settings.jwt_audience)
 
     app.add_middleware(CorrelationIdMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(guardrail_events.build_router("/assistant/guardrail-events", require_admin))
     app.include_router(assistant.router)
     return app
 

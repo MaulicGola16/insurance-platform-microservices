@@ -17,6 +17,19 @@ security:
   - bearerAuth: []
 
 paths:
+  /claims/guardrail-events:
+    get:
+      tags: [admin]
+      summary: AI guardrail and record-access log of the claim assessment (ADMIN, BR-17, ADR-0009)
+      parameters:
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: outcome, in: query, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /claims:
     post:
       tags: [claims]
@@ -31,6 +44,8 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Policy not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Customer KYC not verified (KYC_NOT_VERIFIED, BR-16, ADR-0008)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'kyc-service unavailable (KYC_SERVICE_UNAVAILABLE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { description: 'Policy not ACTIVE, incident outside policy period, or amount > sum insured (codes POLICY_NOT_ACTIVE, INCIDENT_OUT_OF_PERIOD, AMOUNT_EXCEEDS_COVER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     get:
       tags: [claims]
@@ -129,6 +144,51 @@ paths:
         '409': { description: Invalid transition (code INVALID_STATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { description: 'approvedAmount or reason missing (DECISION_INCOMPLETE); approvedAmount > remaining sum insured (AMOUNT_EXCEEDS_COVER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
+  /claims/{claimId}/timeline:
+    get:
+      tags: [claims]
+      summary: Claim timeline (BR-19). Customers see customer-visible entries of their own claim; staff see all
+      parameters: [{ name: claimId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claimId: { type: string, format: uuid }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid, nullable: true, description: null for a synthesised FILED entry }
+                        kind: { type: string, enum: [FILED, DOCUMENT_ADDED, REVIEW_STARTED, STATUS_CHANGED, INFO_REQUESTED, NOTE] }
+                        status: { type: string, nullable: true }
+                        note: { type: string, nullable: true }
+                        createdAt: { type: string, format: date-time }
+                        actorRole: { type: string, nullable: true }
+                        visibleToCustomer: { type: boolean, description: staff only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /claims/{claimId}/notes:
+    post:
+      tags: [admin]
+      summary: Add a status note (assigned AGENT, ADMIN). Visible to the customer unless visibleToCustomer=false
+      parameters: [{ name: claimId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 2, maxLength: 1000 }
+                visibleToCustomer: { type: boolean, default: true }
+      responses:
+        '201': { description: Added }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /claims/{claimId}/assessments:
     parameters:
       - { $ref: '#/components/parameters/ClaimId' }
@@ -251,16 +311,35 @@ components:
         id: { type: string, format: uuid }
         claimId: { type: string, format: uuid }
         status: { type: string, enum: [PENDING, COMPLETED, FAILED] }
-        recommendation: { type: string, enum: [APPROVE, REJECT, NEEDS_MORE_INFO], nullable: true }
-        confidence: { type: integer, minimum: 0, maximum: 100, nullable: true }
+        recommendation: { type: string, enum: [APPROVE, REJECT, NEEDS_MORE_INFO, INSUFFICIENT_EVIDENCE], nullable: true }
+        confidence: { type: integer, minimum: 0, maximum: 100, nullable: true, description: v1 assessments only }
+        confidenceBand: { type: string, enum: [LOW, MEDIUM, HIGH], nullable: true }
         suggestedAmount: { type: integer, format: int64, nullable: true, description: paise }
         summary: { type: string, nullable: true }
         decisionReason: { type: string, nullable: true, description: Draft reason the officer can use }
-        reasons: { type: array, items: { type: string } }
+        findings:
+          type: array
+          description: Each cites only sources it was given (CLAIM, POLICY, RULES, HISTORY, DOC-n, WORDING-n); others are removed (BR-18)
+          items:
+            type: object
+            properties:
+              stance: { type: string, enum: [SUPPORTS, CONCERN, MISSING] }
+              text: { type: string }
+              sources: { type: array, items: { type: string } }
         ruleChecks: { type: array, items: { $ref: '#/components/schemas/RuleCheck' } }
         documentFindings: { type: array, items: { $ref: '#/components/schemas/DocumentFinding' } }
         missingInformation: { type: array, items: { type: string } }
-        redFlags: { type: array, items: { type: string } }
+        redFlags:
+          type: array
+          items:
+            type: object
+            properties:
+              severity: { type: string, enum: [HIGH, MEDIUM, LOW] }
+              text: { type: string }
+        sources: { type: object, additionalProperties: { type: object, properties: { documentId: { type: string }, fileName: { type: string } } }, description: 'DOC-n → document' }
+        wording: { type: array, items: { type: object, properties: { ref: { type: string }, title: { type: string }, excerpt: { type: string } } }, description: policy wording the AI was given ("why the AI suggests this") }
+        claimant: { type: object, nullable: true, properties: { name: { type: string, nullable: true }, age: { type: integer, nullable: true }, kycVerified: { type: boolean } } }
+        history: { type: object, nullable: true, description: earlier claims of this customer — context only, never a reason to reject }
         model: { type: string, nullable: true }
         error: { type: string, nullable: true }
         stale: { type: boolean, description: documents changed after this assessment }

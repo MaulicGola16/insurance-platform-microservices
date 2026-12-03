@@ -38,12 +38,13 @@ ROUTES: tuple[Route, ...] = (
     Route("/api/notifications", "notification"),
     Route("/api/knowledge", "rag", slow=True),  # ADR-0005; document writes are ADMIN-only in rag-service
     Route("/api/assistant", "agent", slow=True),  # ADR-0005
+    Route("/api/kyc", "kyc"),  # ADR-0008
 )
 
 # Rate-limited per user (BR-8): every call here costs LLM tokens.
 AI_CHAT_PATHS = frozenset({"/api/assistant/chat", "/api/knowledge/ask"})
 
-UPLOAD_ROUTE = re.compile(r"^/api/(claims/[^/]+/documents|knowledge/documents)$")
+UPLOAD_ROUTE = re.compile(r"^/api/(claims/[^/]+/documents|knowledge/documents|kyc/me/documents)$")
 _VALID_ESCAPES = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _ENCODED_SLASH = re.compile(r"%(2f|5c)", re.IGNORECASE)
 _STILL_ENCODED = re.compile(r"%[0-9A-Fa-f]{2}")

@@ -95,19 +95,23 @@ class PolicyService:
     # ------------------------------------------------------------------ purchase (BR-1..BR-4)
     async def purchase(self, req: PurchaseRequest, caller: Principal) -> Policy:
         buyer = await self._resolve_buyer(req.customerId, caller)
-        if req.nominee is None:
-            # BR-3 pre-check before the quote is consumed (consuming is irreversible)
-            try:
-                peek = await self.clients.get_quote(str(req.quoteId), caller.token)
-                if peek.product_type == "LIFE":
-                    raise errors.validation("nominee", "required for LIFE products")
-            except AppError as e:
-                if e.code == "VALIDATION_ERROR":
-                    raise
-                # not readable with the caller's token: let consume produce the authoritative error
+        # Pre-checks before the quote is consumed (consuming is irreversible): BR-3 nominee, BR-16 eligibility
+        peek: QuoteData | None = None
+        try:
+            peek = await self.clients.get_quote(str(req.quoteId), caller.token)
+        except AppError as e:
+            if e.code == "DEPENDENCY_UNAVAILABLE":
+                raise
+            # not readable with the caller's token: let consume produce the authoritative error
+        if peek is not None:
+            if peek.product_type == "LIFE" and req.nominee is None:
+                raise errors.validation("nominee", "required for LIFE products")
+            await self._check_eligibility(buyer, peek)
         quote = await self.clients.consume_quote(str(req.quoteId), buyer)
         if quote.product_type == "LIFE" and req.nominee is None:
             raise errors.validation("nominee", "required for LIFE products")
+        if peek is None:
+            await self._check_eligibility(buyer, quote)
         agent_id = caller.sub if caller.role == "AGENT" else caller.agent_id
         async with self.sessions.begin() as s:
             p = self._new_policy(
@@ -121,6 +125,18 @@ class PolicyService:
             )
         log.info("policy_purchased", policyId=str(p.id), quoteId=quote.id)
         return Policy.of(p)
+
+    async def _check_eligibility(self, customer_id: str, quote: QuoteData) -> None:
+        """BR-16 (ADR-0008): cover above the KYC-free limit needs verified KYC (and income for high cover)."""
+        result = await self.clients.eligibility(customer_id, quote)
+        if not result.get("eligible", False):
+            reasons = [r for r in result.get("reasons", []) if isinstance(r, dict)]
+            raise AppError(
+                422,
+                "NOT_ELIGIBLE",
+                "; ".join(str(r.get("message", "")) for r in reasons) or "Not eligible for this cover",
+                [{"field": str(r.get("code", "")), "issue": str(r.get("message", ""))} for r in reasons],
+            )
 
     async def _resolve_buyer(self, requested: uuid.UUID | None, caller: Principal) -> str:
         if caller.role == "CUSTOMER":
@@ -272,6 +288,8 @@ class PolicyService:
         check = await self.clients.get_quote(str(quote_id), caller.token)
         if check.plan_id != str(previous.plan_id):
             raise AppError(422, "PLAN_MISMATCH", "Renewal quote must be for the same plan")
+        if check.sum_insured > previous.sum_insured:  # same or lower cover renews without a new check
+            await self._check_eligibility(str(previous.customer_id), check)
         quote = await self.clients.consume_quote(str(quote_id), str(previous.customer_id))
         try:
             async with self.sessions.begin() as s:

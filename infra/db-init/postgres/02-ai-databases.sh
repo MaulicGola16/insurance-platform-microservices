@@ -1,11 +1,13 @@
 #!/bin/bash
-# AI databases (ADR-0005): rag_db (+ pgvector) for rag-service, agent_db for agent-service.
+# AI databases (ADR-0005): rag_db (+ pgvector) for rag-service, agent_db for agent-service;
+# kyc_db for kyc-service (ADR-0008).
 # Runs automatically on first start of an empty Postgres volume (after 01-create-databases.sh).
 # Idempotent: for an EXISTING volume run scripts/create-ai-databases.sh, which executes this file in the container.
 set -euo pipefail
 
 : "${RAG_DB_PASSWORD:?RAG_DB_PASSWORD must be set}"
 : "${AGENT_DB_PASSWORD:?AGENT_DB_PASSWORD must be set}"
+: "${KYC_DB_PASSWORD:?KYC_DB_PASSWORD must be set}"
 
 psql_admin() { psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" "$@"; }
 
@@ -42,8 +44,9 @@ SQL
 
 ensure_service_db rag_db   rag_svc   "$RAG_DB_PASSWORD"
 ensure_service_db agent_db agent_svc "$AGENT_DB_PASSWORD"
+ensure_service_db kyc_db   kyc_svc   "$KYC_DB_PASSWORD"    # ADR-0008
 
 # pgvector needs a superuser to install; the service's migration then finds it already present.
 psql_admin --dbname rag_db -c "CREATE EXTENSION IF NOT EXISTS vector;"
 
-echo "insurance-platform: AI databases ready (rag_db with pgvector, agent_db)"
+echo "insurance-platform: AI databases ready (rag_db with pgvector, agent_db, kyc_db)"

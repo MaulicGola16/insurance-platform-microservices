@@ -4,7 +4,9 @@ import './styles.css';
 import { ChatWidget } from './components/ChatWidget';
 import { Claims } from './components/Claims';
 import { Escalations } from './components/Escalations';
+import { Guardrails } from './components/Guardrails';
 import { KnowledgeBase } from './components/KnowledgeBase';
+import { KycReviews } from './components/KycReviews';
 import {
   NotificationsTable, PaymentsTable, PoliciesTable, ProductsTable,
   type Notification, type Payment, type Policy, type Product,
@@ -122,10 +124,13 @@ function App() {
     ['payments', 'Payments'],
     ['notifications', 'Notifications'],
     ['claims', 'Claims'],
+    ...(user.role === 'ADMIN' ? [['kyc', 'KYC reviews'], ['guardrails', 'AI guardrails']] : []),
     ['knowledge', 'Knowledge base'],
     ['escalations', 'AI escalations'],
   ];
-  const titles: Record<string, string> = { knowledge: 'Knowledge base', escalations: 'AI escalations' };
+  const titles: Record<string, string> = {
+    knowledge: 'Knowledge base', escalations: 'AI escalations', kyc: 'KYC reviews', guardrails: 'AI guardrails',
+  };
 
   return (
     <div className="shell">
@@ -154,6 +159,8 @@ function App() {
         </section>
         {view === 'knowledge' && <KnowledgeBase apiBase={API} token={token} role={user.role} errorMessage={errorMessage} />}
         {view === 'escalations' && <Escalations apiBase={API} token={token} errorMessage={errorMessage} />}
+        {view === 'kyc' && <KycReviews apiBase={API} token={token} role={user.role} errorMessage={errorMessage} />}
+        {view === 'guardrails' && <Guardrails apiBase={API} token={token} role={user.role} errorMessage={errorMessage} />}
         {view === 'claims' && (
           <Claims apiBase={API} token={token} role={user.role} errorMessage={errorMessage} onChanged={() => setRefresh((n) => n + 1)} />
         )}

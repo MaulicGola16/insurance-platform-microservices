@@ -20,6 +20,18 @@ security:
   - bearerAuth: []
 
 paths:
+  /assistant/guardrail-events:
+    get:
+      summary: AI guardrail and record-access log of this service (ADMIN, ADR-0009). Metadata only, never prompts or replies
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [PROMPT_BLOCKED, UNTRUSTED_CONTENT, RECORD_ACCESS, OUTPUT_REDACTED, OUTPUT_UNVERIFIED, OUTPUT_BLOCKED, OUTPUT_INVALID] } }
+        - { name: outcome, in: query, schema: { type: string, enum: [ALLOWED, DENIED, BLOCKED, REDACTED, FLAGGED] } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: '{service, items[{id, service, kind, outcome, actorId, actorRole, resourceType, resourceId, detail, createdAt}], total, page, size, summary[{kind, outcome, count}]}' }
+        '403': { description: not ADMIN }
   /assistant/chat:
     post:
       tags: [chat]
@@ -148,6 +160,10 @@ components:
         toolsUsed: { type: array, items: { type: string }, description: tool names called this turn, in order }
         task: { allOf: [{ $ref: '#/components/schemas/AgentTask' }], nullable: true }
         blocked: { type: boolean, description: true when a guardrail refused the message (prompt injection) }
+        guardrails:
+          type: array
+          items: { type: string, enum: [PII_MASKED, HIDDEN_CHARACTERS, PROMPT_BLOCKED, UNTRUSTED_CONTENT, OUTPUT_PII, PROMPT_LEAK, UNVERIFIED_REFERENCE, UNVERIFIED_AMOUNT] }
+          description: ADR-0009 signals raised this turn (input masking, flagged tool results, reply redactions)
     Message:
       type: object
       required: [role, content, createdAt]

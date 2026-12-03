@@ -1,0 +1,316 @@
+openapi: 3.0.3
+info:
+  title: kyc-service API
+  version: 1.0.0
+  description: |
+    Customer identity verification and sum-insured eligibility (ADR-0008).
+    Lifecycle: NOT_STARTED → IN_PROGRESS → SUBMITTED → AWAITING_REVIEW → VERIFIED | REJECTED | RESUBMIT_REQUIRED.
+    Submitting runs deterministic pattern / keyword checks and an AI read-out of the documents; an ADMIN decides.
+    Customers never see the AI recommendation. ID numbers are stored only as an HMAC and the last 4 characters.
+servers:
+  - url: http://localhost:8080/api
+    description: via api-gateway
+  - url: http://localhost:8006
+    description: direct (local debugging only)
+tags:
+  - name: customer
+  - name: admin
+  - name: internal
+security:
+  - bearerAuth: []
+
+paths:
+  /kyc/me:
+    get:
+      tags: [customer]
+      summary: My KYC status, details (ID masked) and documents (CUSTOMER)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Kyc' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [customer]
+      summary: Save declared details. Pattern-checked (name, age 18–100, ID format incl. Aadhaar Verhoeff checksum)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/KycDetails' } } }
+      responses:
+        '200': { description: Saved (IN_PROGRESS); may include warnings, content: { application/json: { schema: { $ref: '#/components/schemas/Kyc' } } } }
+        '409': { description: KYC_LOCKED (submitted, under review or verified), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'VALIDATION_ERROR with details[{field, issue}]', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /kyc/me/documents:
+    post:
+      tags: [customer]
+      summary: Upload a KYC document (PDF / JPEG / PNG by magic bytes, ≤ 5 MB, ≤ 6 documents)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, docType]
+              properties:
+                file: { type: string, format: binary }
+                docType: { $ref: '#/components/schemas/KycDocType' }
+      responses:
+        '201': { description: Stored, content: { application/json: { schema: { $ref: '#/components/schemas/KycDocument' } } } }
+        '400': { description: INVALID_DOC_TYPE }
+        '409': { description: KYC_LOCKED or TOO_MANY_DOCUMENTS }
+        '413': { description: FILE_TOO_LARGE }
+        '415': { description: UNSUPPORTED_FILE_TYPE }
+  /kyc/me/documents/{documentId}:
+    parameters: [{ name: documentId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [customer]
+      summary: Download my document
+      responses:
+        '200': { description: File, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '404': { description: DOCUMENT_NOT_FOUND (also for another customer's document) }
+    delete:
+      tags: [customer]
+      summary: Remove my document while editable
+      responses:
+        '204': { description: Removed }
+        '404': { description: DOCUMENT_NOT_FOUND }
+        '409': { description: KYC_LOCKED }
+  /kyc/me/submit:
+    post:
+      tags: [customer]
+      summary: Submit for verification; runs the checks in the background
+      responses:
+        '202': { description: SUBMITTED (AWAITING_REVIEW once checks finish), content: { application/json: { schema: { $ref: '#/components/schemas/Kyc' } } } }
+        '409': { description: DETAILS_MISSING, ID_PROOF_MISSING or KYC_LOCKED }
+  /kyc/me/eligibility:
+    get:
+      tags: [customer]
+      summary: May I buy this sum insured? (same rules policy-service enforces)
+      parameters:
+        - { name: productType, in: query, required: true, schema: { type: string, enum: [HEALTH, MOTOR, LIFE] } }
+        - { name: sumInsured, in: query, required: true, schema: { type: integer, minimum: 1, description: paise } }
+        - { name: age, in: query, schema: { type: integer, minimum: 0, maximum: 120, description: age used in the quote } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Eligibility' } } } }
+  /kyc/applications:
+    get:
+      tags: [admin]
+      summary: List KYC applications (ADMIN)
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/KycStatus' } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: OK }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /kyc/applications/{customerId}:
+    parameters: [{ name: customerId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [admin]
+      summary: Application with checks and AI read-out (ADMIN). Logged as RECORD_ACCESS (ADR-0009)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/KycApplication' } } } }
+        '404': { description: KYC_NOT_FOUND }
+  /kyc/applications/{customerId}/documents/{documentId}:
+    parameters:
+      - { name: customerId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [admin]
+      summary: Download a customer's KYC document (ADMIN). Logged as RECORD_ACCESS
+      responses:
+        '200': { description: File }
+        '404': { description: DOCUMENT_NOT_FOUND }
+  /kyc/applications/{customerId}/checks:
+    parameters: [{ name: customerId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      tags: [admin]
+      summary: Run the checks again (only while AWAITING_REVIEW)
+      responses:
+        '202': { description: Started, content: { application/json: { schema: { $ref: '#/components/schemas/KycApplication' } } } }
+        '409': { description: INVALID_STATE or CHECK_IN_PROGRESS }
+  /kyc/applications/{customerId}/review:
+    parameters: [{ name: customerId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      tags: [admin]
+      summary: Human decision (ADMIN). Note required for REJECT / REQUEST_RESUBMIT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [APPROVE, REJECT, REQUEST_RESUBMIT] }
+                note: { type: string, maxLength: 1000, nullable: true, description: shown to the customer }
+                incomeVerified: { type: boolean, default: false, description: APPROVE only; needs an INCOME_PROOF and declared income }
+      responses:
+        '200': { description: Decided, content: { application/json: { schema: { $ref: '#/components/schemas/KycApplication' } } } }
+        '409': { description: INVALID_STATE (not AWAITING_REVIEW) }
+        '422': { description: NOTE_REQUIRED or INCOME_NOT_VERIFIABLE }
+  /kyc/guardrail-events:
+    get:
+      tags: [admin]
+      summary: AI guardrail and record-access log of this service (ADMIN, ADR-0009)
+      parameters:
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: outcome, in: query, schema: { type: string } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: OK }
+  /internal/kyc/{customerId}:
+    parameters: [{ name: customerId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [internal]
+      summary: KYC status for claims-service (SERVICE token). Name and DOB only when VERIFIED
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customerId, status, verified, incomeVerified]
+                properties:
+                  customerId: { type: string, format: uuid }
+                  status: { $ref: '#/components/schemas/KycStatus' }
+                  verified: { type: boolean }
+                  fullName: { type: string, nullable: true }
+                  dateOfBirth: { type: string, format: date, nullable: true }
+                  incomeVerified: { type: boolean }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /internal/kyc/{customerId}/eligibility:
+    parameters: [{ name: customerId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [internal]
+      summary: Eligibility for policy-service purchase / renewal (SERVICE token)
+      parameters:
+        - { name: productType, in: query, required: true, schema: { type: string, enum: [HEALTH, MOTOR, LIFE] } }
+        - { name: sumInsured, in: query, required: true, schema: { type: integer, minimum: 1 } }
+        - { name: age, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Eligibility' } } } }
+  /health:
+    get:
+      security: []
+      summary: Liveness + Postgres + storage
+      responses:
+        '200': { description: UP }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    Unauthorized: { description: Missing or invalid token }
+    Forbidden: { description: Wrong role }
+  schemas:
+    Error:
+      type: object
+      properties:
+        detail: { oneOf: [{ type: string }, { type: object }] }
+    KycStatus:
+      type: string
+      enum: [NOT_STARTED, IN_PROGRESS, SUBMITTED, AWAITING_REVIEW, VERIFIED, REJECTED, RESUBMIT_REQUIRED]
+    IdType: { type: string, enum: [PAN, AADHAAR, PASSPORT, DRIVING_LICENCE, VOTER_ID] }
+    KycDocType: { type: string, enum: [ID_PROOF, INCOME_PROOF, ADDRESS_PROOF] }
+    KycDetails:
+      type: object
+      required: [fullName, dateOfBirth, idType, idNumber]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 100 }
+        dateOfBirth: { type: string, format: date }
+        idType: { $ref: '#/components/schemas/IdType' }
+        idNumber: { type: string, minLength: 6, maxLength: 24, description: never returned; stored as HMAC + last 4 }
+        annualIncome: { type: integer, nullable: true, description: paise }
+    KycDocument:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        docType: { $ref: '#/components/schemas/KycDocType' }
+        fileName: { type: string }
+        contentType: { type: string }
+        sizeBytes: { type: integer }
+        uploadedAt: { type: string, format: date-time }
+    Kyc:
+      type: object
+      required: [status, editable, documents, requiredDocuments]
+      properties:
+        status: { $ref: '#/components/schemas/KycStatus' }
+        fullName: { type: string, nullable: true }
+        dateOfBirth: { type: string, format: date, nullable: true }
+        idType: { allOf: [{ $ref: '#/components/schemas/IdType' }], nullable: true }
+        idNumberLast4: { type: string, nullable: true }
+        annualIncome: { type: integer, nullable: true }
+        incomeVerified: { type: boolean }
+        editable: { type: boolean }
+        reviewNote: { type: string, nullable: true, description: only when REJECTED / RESUBMIT_REQUIRED }
+        submittedAt: { type: string, format: date-time, nullable: true }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+        documents: { type: array, items: { $ref: '#/components/schemas/KycDocument' } }
+        requiredDocuments:
+          type: array
+          items:
+            type: object
+            properties:
+              docType: { $ref: '#/components/schemas/KycDocType' }
+              label: { type: string }
+              required: { type: boolean }
+              provided: { type: boolean }
+              hint: { type: string }
+        warnings: { type: array, items: { type: string } }
+    Check:
+      type: object
+      properties:
+        code: { type: string, enum: [KEYWORDS, NO_SPECIMEN_MARKERS, ID_NUMBER_MATCH, DOB_MATCH, NAME_MATCH, INCOME_MATCH, MODEL_ID_FORMAT, TYPE_MATCH, NO_EMBEDDED_INSTRUCTIONS] }
+        label: { type: string }
+        passed: { type: boolean, nullable: true, description: null = could not be determined }
+        detail: { type: string }
+        hard: { type: boolean, description: a failed hard check caps the AI at NEEDS_MORE_INFO }
+    KycApplication:
+      allOf:
+        - $ref: '#/components/schemas/Kyc'
+        - type: object
+          properties:
+            customerId: { type: string, format: uuid }
+            reviewedBy: { type: string, format: uuid, nullable: true }
+            reviewedAt: { type: string, format: date-time, nullable: true }
+            check:
+              type: object
+              nullable: true
+              properties:
+                id: { type: string, format: uuid }
+                status: { type: string, enum: [PENDING, COMPLETED, FAILED] }
+                recommendation: { type: string, enum: [VERIFY, REJECT, NEEDS_MORE_INFO], nullable: true }
+                confidence: { type: integer, nullable: true }
+                summary: { type: string, nullable: true }
+                model: { type: string, nullable: true }
+                error: { type: string, nullable: true, enum: [MODEL_UNAVAILABLE, INVALID_MODEL_OUTPUT, CONTENT_FILTERED, DETAILS_MISSING, INTERNAL_ERROR, null] }
+                redFlags: { type: array, items: { type: string } }
+                findings:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      documentId: { type: string, format: uuid }
+                      docType: { $ref: '#/components/schemas/KycDocType' }
+                      fileName: { type: string }
+                      detectedType: { type: string, nullable: true }
+                      checks: { type: array, items: { $ref: '#/components/schemas/Check' } }
+                      concerns: { type: array, items: { type: string } }
+                      signals: { type: array, items: { type: string } }
+    Eligibility:
+      type: object
+      required: [eligible, tier, kycStatus, reasons]
+      properties:
+        eligible: { type: boolean }
+        tier: { type: string, enum: [BASIC, KYC_REQUIRED, INCOME_REQUIRED] }
+        kycStatus: { $ref: '#/components/schemas/KycStatus' }
+        maxSumInsured: { type: integer, nullable: true, description: paise; null = no cap (verified MOTOR) }
+        reasons:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string, enum: [KYC_REQUIRED, AGE_MISMATCH, INCOME_PROOF_REQUIRED, EXCEEDS_INCOME_MULTIPLE] }
+              message: { type: string }

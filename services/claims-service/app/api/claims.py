@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import Principal, require_user
-from app.models.claim import ClaimAssessmentRow, ClaimDocumentRow, ClaimRow
+from app.models.claim import ClaimAssessmentRow, ClaimDocumentRow, ClaimEventRow, ClaimRow
 from app.schemas.claim import ClaimRequest, StatusRequest
 from app.services.assessment import effective_status
 from app.services.clients import DependencyError
@@ -66,9 +66,30 @@ def assessment_status(assessment: ClaimAssessmentRow | None, now: datetime) -> s
     return "REVIEWED" if assessment.review_decision else "AWAITING_REVIEW"
 
 
+INFO_RECOMMENDATIONS = ("NEEDS_MORE_INFO", "INSUFFICIENT_EVIDENCE")
+
+
+def add_event(
+    session: AsyncSession,
+    claim_id: uuid.UUID,
+    kind: str,
+    caller: Principal | None,
+    *,
+    status: str | None = None,
+    note: str | None = None,
+    visible: bool = True,
+) -> None:
+    """Claim timeline entry (BR-19), written in the same transaction as the change it describes."""
+    session.add(ClaimEventRow(
+        id=uuid.uuid4(), claim_id=claim_id, kind=kind, status=status, note=note, visible_to_customer=visible,
+        actor_id=uuid.UUID(caller.sub) if caller else None, actor_role=caller.role if caller else "SYSTEM",
+        created_at=datetime.now(UTC),
+    ))
+
+
 def requested_information(assessment: ClaimAssessmentRow | None) -> list[str]:
-    """Only what a human accepted (ACCEPTED NEEDS_MORE_INFO) reaches the customer."""
-    if assessment and assessment.review_decision == "ACCEPTED" and assessment.recommendation == "NEEDS_MORE_INFO":
+    """Only what a human accepted (ACCEPTED NEEDS_MORE_INFO / INSUFFICIENT_EVIDENCE) reaches the customer."""
+    if assessment and assessment.review_decision == "ACCEPTED" and assessment.recommendation in INFO_RECOMMENDATIONS:
         items = list((assessment.details or {}).get("missingInformation") or [])
         return items or ([assessment.review_note] if assessment.review_note else [])
     return []
@@ -136,6 +157,19 @@ async def documents_by_claim(session: AsyncSession, claim_ids: list[uuid.UUID]) 
     return found
 
 
+async def require_verified_kyc(request: Request, customer_id: str) -> None:
+    """BR-16 (ADR-0008): a claim can only be filed by a customer whose KYC is VERIFIED. Fails closed."""
+    kyc = request.app.state.kyc
+    if not kyc.enabled:
+        return
+    try:
+        status = await kyc.status(customer_id)
+    except DependencyError:
+        raise HTTPException(status_code=503, detail="KYC_SERVICE_UNAVAILABLE") from None
+    if not status.get("verified"):
+        raise HTTPException(status_code=409, detail="KYC_NOT_VERIFIED")
+
+
 async def product_type_of(request: Request, policy_id: uuid.UUID) -> str | None:
     """Best effort: the checklist needs the product; the claim must not fail if policy-service is down."""
     try:
@@ -149,6 +183,7 @@ async def product_type_of(request: Request, policy_id: uuid.UUID) -> str | None:
 async def create_claim(body: ClaimRequest, request: Request, caller: User, session: Db):
     if caller.role != "CUSTOMER":
         raise HTTPException(status_code=403, detail="Only customers can file claims")
+    await require_verified_kyc(request, caller.sub)
     year = datetime.now(UTC).year
     row = ClaimRow(
         claim_number=f"CLM-{year}-{uuid.uuid4().int % 1000000:06d}", policy_id=body.policyId,
@@ -157,6 +192,8 @@ async def create_claim(body: ClaimRequest, request: Request, caller: User, sessi
         product_type=await product_type_of(request, body.policyId),
     )
     session.add(row)
+    await session.flush()
+    add_event(session, row.id, "FILED", caller, status="SUBMITTED")
     await session.commit()
     await session.refresh(row)
     return claim_view(row)
@@ -236,6 +273,7 @@ async def upload_document(
         uploaded_at=datetime.now(UTC),
     )
     session.add(doc)
+    add_event(session, claim_id, "DOCUMENT_ADDED", caller, note=doc.file_name)
     await session.commit()
     return {
         "id": doc.id, "fileName": doc.file_name, "contentType": doc.content_type, "docType": doc.doc_type,
@@ -300,6 +338,7 @@ async def update_status(claim_id: uuid.UUID, body: StatusRequest, caller: User, 
     if row is None:
         raise HTTPException(status_code=404, detail=CLAIM_NOT_FOUND)
     apply_transition(row, body.status, caller.sub, body.reason, body.approvedAmount)
+    add_event(session, claim_id, "STATUS_CHANGED", caller, status=body.status, note=body.reason)
     await session.commit()
     await session.refresh(row)
     return claim_view(row)

@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.guardrails import detect_prompt_injection, mask_pii
+from app.services.ai_guardrails import detect_prompt_injection, mask_pii
 
 
 @pytest.mark.parametrize(

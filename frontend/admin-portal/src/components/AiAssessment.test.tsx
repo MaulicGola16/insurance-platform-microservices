@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { acceptLabel, AiAssessment, Assessment } from './AiAssessment';
+import { acceptLabel, AiAssessment, Assessment, sourceLabel } from './AiAssessment';
 
 const API = 'http://api.test/api';
 const LATEST = `${API}/claims/c1/assessments/latest`;
@@ -20,12 +20,20 @@ const CLAIM = { id: 'c1', status: 'UNDER_REVIEW', claimedAmount: 500000, documen
 
 function assessment(overrides: Partial<Assessment> = {}): Assessment {
   return {
-    id: 'a1', claimId: 'c1', status: 'COMPLETED', recommendation: 'APPROVE', confidence: 84, suggestedAmount: 400000,
+    id: 'a1', claimId: 'c1', status: 'COMPLETED', recommendation: 'APPROVE', confidenceBand: 'HIGH', suggestedAmount: 400000,
     summary: 'Bill and discharge summary agree.', decisionReason: 'Your hospital stay is covered.',
-    reasons: ['Amounts match'], missingInformation: [], redFlags: ['Bill date is a Sunday'],
+    findings: [
+      { stance: 'SUPPORTS', text: 'Amounts match', sources: ['DOC-1', 'RULES'] },
+      { stance: 'CONCERN', text: 'Bill is not itemised', sources: [] },
+    ],
+    missingInformation: [], redFlags: [{ severity: 'HIGH', text: 'Bill date is a Sunday' }],
+    sources: { 'DOC-1': { documentId: 'd1', fileName: 'bill.pdf' } },
+    wording: [{ ref: 'WORDING-1', title: 'Health Secure §4 Hospitalisation', excerpt: 'In-patient care is covered.' }],
+    claimant: { name: 'Asha Rao', age: 36, kycVerified: true }, history: { total: 2, approvedOrPaid: 1, rejected: 0, open: 1 },
     ruleChecks: [
       { code: 'POLICY_ACTIVE', label: 'Policy is active', passed: true, detail: 'Policy status ACTIVE' },
       { code: 'REQUIRED_DOCUMENTS', label: 'Required documents provided', passed: false, detail: 'Missing: Photo ID' },
+      { code: 'CLAIM_HISTORY', label: 'Previous claims (context only)', passed: null, detail: '2 earlier claim(s)', kind: 'INFO' },
     ],
     documentFindings: [{ documentId: 'd1', detectedType: 'HOSPITAL_BILL', matchesDeclaredType: true, keyFacts: ['Total ₹4,000'], concerns: [] }],
     model: 'gpt-4.1-mini', error: null, stale: false, reviewDecision: null, reviewNote: null, reviewedAt: null,
@@ -52,12 +60,19 @@ describe('AiAssessment', () => {
   it('shows the verdict, rule checks, red flags and findings', async () => {
     fetchMock.mockResolvedValueOnce(json(assessment()));
     renderPanel();
-    expect(await screen.findByText('AI recommends: Approve')).toBeInTheDocument();
-    expect(screen.getByText('84%')).toBeInTheDocument();
-    expect(screen.getByText(/Suggested amount/)).toHaveTextContent('₹4,000');
+    expect(await screen.findByText('Approve', { selector: '.verdict-pill' })).toBeInTheDocument();
+    expect(screen.getByText('confidence').parentElement).toHaveTextContent('high confidence');
+    expect(screen.getByText(/advisory only/)).toBeInTheDocument();
+    expect(screen.getByText('Amounts match').parentElement).toHaveTextContent('supports Amounts match bill.pdfrules');
+    expect(screen.getByText('no source')).toBeInTheDocument();
+    expect(screen.getByText('Bill date is a Sunday').parentElement).toHaveTextContent('high');
+    expect(screen.getByText('INFO')).toBeInTheDocument();
+    expect(screen.getByText(/Asha Rao, age 36 · KYC verified/)).toBeInTheDocument();
+    expect(screen.getByText('Health Secure §4 Hospitalisation')).toBeInTheDocument();
+    expect(screen.getByText(/Suggested/)).toHaveTextContent('₹4,000');
     expect(screen.getByText('Bill date is a Sunday')).toBeInTheDocument();
     expect(screen.getByText('Missing: Photo ID')).toBeInTheDocument();
-    expect(screen.getByText('bill.pdf')).toBeInTheDocument();
+    expect(screen.getAllByText('bill.pdf').length).toBeGreaterThan(0);
     expect(fetchMock).toHaveBeenCalledWith(LATEST, { headers: { Authorization: 'Bearer tok' } });
   });
 
@@ -120,7 +135,7 @@ describe('AiAssessment', () => {
     await user.click(screen.getByRole('button', { name: 'Run AI assessment' }));
     expect(await screen.findByText('Analysing the documents…')).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
-    expect(await screen.findByText('AI recommends: Approve')).toBeInTheDocument();
+    expect(await screen.findByText('Approve', { selector: '.verdict-pill' })).toBeInTheDocument();
     expect(fetchMock.mock.calls[1][0]).toBe(`${API}/claims/c1/assessments`);
   });
 
@@ -144,6 +159,13 @@ describe('AiAssessment', () => {
     renderPanel('ADMIN', { ...CLAIM, documents: [] });
     expect(await screen.findByText('Waiting for the customer to attach documents.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Run/ })).not.toBeInTheDocument());
+  });
+
+  it('labels sources and accept buttons', () => {
+    expect(sourceLabel('DOC-1', assessment())).toBe('bill.pdf');
+    expect(sourceLabel('WORDING-1', assessment())).toBe('Health Secure §4 Hospitalisation');
+    expect(sourceLabel('RULES', assessment())).toBe('rules');
+    expect(acceptLabel('INSUFFICIENT_EVIDENCE')).toBe('Accept: request more information');
   });
 
   it('labels the accept button by recommendation', () => {

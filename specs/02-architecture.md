@@ -21,6 +21,7 @@
 
    AI layer (ADR-0005) — also behind the gateway:
    /api/assistant ─► Agent :8005 (PG agent_db) ── caller's JWT ──► RAG, Catalog, Policy, Claims, Payment (read-only)
+   /api/kyc ──────► KYC :8006 (PG kyc_db, Blob kyc-documents, Azure OpenAI) ◄── SERVICE token ── Policy, Claims
    /api/knowledge ─► RAG   :8004 (PG rag_db + pgvector)
                      both ──► Azure OpenAI (Foundry) /openai/v1 — or local fallback when not configured
 ```
@@ -40,6 +41,7 @@
 | payment-service | 8082 | Python / FastAPI | PostgreSQL | `payment_db` |
 | rag-service | 8004 | Python / FastAPI + Azure OpenAI | PostgreSQL + pgvector | `rag_db` |
 | agent-service | 8005 | Python / FastAPI + Azure OpenAI (tool calling) | PostgreSQL | `agent_db` |
+| kyc-service | 8006 | Python / FastAPI + Azure OpenAI (vision) | PostgreSQL + Blob | `kyc_db` |
 
 Infra (docker-compose): PostgreSQL 16 + pgvector (`infra/postgres/Dockerfile`, container `:5432`, host `:55432`; one server, one database + user per service), no MongoDB (ADR-0004), Redis 7 `:6379`, RabbitMQ 3 `:5672` / UI `:15672`, MailHog SMTP `:1025` / UI `:8025`.
 
@@ -55,6 +57,7 @@ Infra (docker-compose): PostgreSQL 16 + pgvector (`infra/postgres/Dockerfile`, c
 | `/api/notifications/**` | notification-service | JWT |
 | `/api/knowledge/**` | rag-service | JWT (document writes ADMIN, enforced in the service); 90 s timeout |
 | `/api/assistant/**` | agent-service | JWT; `POST /api/assistant/chat` limited to 20/min/user; 90 s timeout |
+| `/api/kyc/**` | kyc-service | JWT; customers `/kyc/me/**`, ADMIN `/kyc/applications/**` (ADR-0008) |
 
 The gateway strips `/api` before forwarding. It never routes `/internal/**`.
 
@@ -122,3 +125,10 @@ Customer   Gateway   Quote   Catalog   Policy   Payment   RabbitMQ   Notificatio
 - **Documents:** each service has its own volume — policy PDFs in `policy-docs` (`/data/policy-documents`), claim uploads in `claims-docs` (`/data/claim-documents`). No shared volume (ADR-0002). With `AZURE_STORAGE_ACCOUNT_NAME` set, documents (incl. rag-service originals) go to Azure Blob Storage, one private container per service; the volumes become the offline fallback (ADR-0006).
 - **User contact data:** notification-service resolves email/phone via auth-service `GET /internal/users/{userId}` (SERVICE token), cached briefly; events carry only ids.
 - **Agent of record:** `agentId` is copied onto quotes/policies/payments/claims when they are created. Reassigning a customer to another agent affects new business only; existing records keep their agent of record. ADMIN can see everything.
+
+## AI guardrails (ADR-0009)
+Every AI flow (assistant, knowledge Q&A, claim assessment, KYC check) uses the same `ai_guardrails.py`:
+prompt validation before the model, `scan_untrusted` on documents / chunks / tool results, and output validation
+after it (schema, PII, system-prompt leakage, unverified ids and amounts). Each service logs `guardrail_event` rows
+(metadata only) and exposes them to ADMIN at `GET /<prefix>/guardrail-events`; the admin portal merges the four feeds.
+`scripts/check-shared-modules.py` fails when the copies drift.

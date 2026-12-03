@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     auth_service_url: str = "http://auth-service:3001"
     quote_service_url: str = "http://quote-service:8001"
+    kyc_service_url: str = "http://kyc-service:8006"  # empty -> no eligibility check (ADR-0008)
     auth_jwks_url: str = "http://auth-service:3001/.well-known/jwks.json"
     jwt_issuer: str = "insurance-auth"
     jwt_audience: str = "insurance-platform"

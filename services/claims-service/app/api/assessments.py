@@ -11,8 +11,10 @@ from sqlalchemy import func, select
 from app.api.claims import (
     CLAIM_NOT_FOUND,
     FORBIDDEN,
+    INFO_RECOMMENDATIONS,
     Db,
     User,
+    add_event,
     apply_transition,
     bearer,
     can_view,
@@ -30,6 +32,25 @@ def is_stale(row: ClaimAssessmentRow, current_doc_ids: set[str]) -> bool:
     return set(row.document_ids or []) != current_doc_ids
 
 
+def band_of(row: ClaimAssessmentRow) -> str | None:
+    """v2 rows store a band; v1 rows a 0-100 number, mapped for display."""
+    if row.confidence_band:
+        return row.confidence_band
+    if row.confidence is None:
+        return None
+    return "HIGH" if row.confidence >= 80 else "MEDIUM" if row.confidence >= 55 else "LOW"
+
+
+def findings_of(details: dict[str, Any]) -> list[dict[str, Any]]:
+    if "findings" in details:
+        return list(details["findings"])
+    return [{"stance": "SUPPORTS", "text": r, "sources": []} for r in details.get("reasons", [])]  # v1
+
+
+def red_flags_of(details: dict[str, Any]) -> list[dict[str, str]]:
+    return [f if isinstance(f, dict) else {"severity": "MEDIUM", "text": str(f)} for f in details.get("redFlags", [])]
+
+
 def assessment_view(row: ClaimAssessmentRow, current_doc_ids: set[str]) -> dict[str, Any]:
     details = row.details or {}
     status = effective_status(row, datetime.now(UTC))
@@ -39,14 +60,19 @@ def assessment_view(row: ClaimAssessmentRow, current_doc_ids: set[str]) -> dict[
         "status": status,
         "recommendation": row.recommendation,
         "confidence": row.confidence,
+        "confidenceBand": band_of(row),
         "suggestedAmount": row.suggested_amount,
         "summary": row.summary,
         "decisionReason": row.decision_reason,
-        "reasons": details.get("reasons", []),
+        "findings": findings_of(details),
         "ruleChecks": details.get("ruleChecks", []),
         "documentFindings": details.get("documentFindings", []),
         "missingInformation": details.get("missingInformation", []),
-        "redFlags": details.get("redFlags", []),
+        "redFlags": red_flags_of(details),
+        "sources": details.get("sources", {}),
+        "wording": details.get("wording", []),
+        "claimant": details.get("claimant"),
+        "history": details.get("history"),
         "model": row.model,
         "error": row.error or ("TIMED_OUT" if status == "FAILED" and row.status == "PENDING" else None),
         "stale": status == "COMPLETED" and is_stale(row, current_doc_ids),
@@ -101,6 +127,7 @@ async def request_assessment(claim_id: uuid.UUID, request: Request, caller: User
         requested_by=uuid.UUID(caller.sub), created_at=now,
     )
     session.add(assessment)
+    add_event(session, claim_id, "REVIEW_STARTED", caller, status=row.status)
     await session.commit()
     await request.app.state.assessments.start(assessment.id, bearer(request))
     if caller.role == "CUSTOMER":
@@ -157,8 +184,13 @@ async def review_assessment(
             amount = body.approvedAmount or assessment.suggested_amount or claim.claimed_amount
             await _check_cover(session, claim, assessment, amount)
             apply_transition(claim, "APPROVED", caller.sub, reason, amount)
+            add_event(session, claim_id, "STATUS_CHANGED", caller, status="APPROVED", note=reason)
         elif assessment.recommendation == "REJECT":
             apply_transition(claim, "REJECTED", caller.sub, reason)
+            add_event(session, claim_id, "STATUS_CHANGED", caller, status="REJECTED", note=reason)
+        elif assessment.recommendation in INFO_RECOMMENDATIONS:
+            items = list((assessment.details or {}).get("missingInformation") or [])
+            add_event(session, claim_id, "INFO_REQUESTED", caller, note="; ".join(items) or reason)
         assessment.review_decision = "ACCEPTED"
     assessment.review_note = note
     assessment.reviewed_by = uuid.UUID(caller.sub)

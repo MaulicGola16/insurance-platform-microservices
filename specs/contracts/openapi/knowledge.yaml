@@ -18,6 +18,18 @@ security:
   - bearerAuth: []
 
 paths:
+  /knowledge/guardrail-events:
+    get:
+      summary: AI guardrail and record-access log of this service (ADMIN, ADR-0009). Metadata only, never prompts or replies
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [PROMPT_BLOCKED, UNTRUSTED_CONTENT, RECORD_ACCESS, OUTPUT_REDACTED, OUTPUT_UNVERIFIED, OUTPUT_BLOCKED, OUTPUT_INVALID] } }
+        - { name: outcome, in: query, schema: { type: string, enum: [ALLOWED, DENIED, BLOCKED, REDACTED, FLAGGED] } }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: '{service, items[{id, service, kind, outcome, actorId, actorRole, resourceType, resourceId, detail, createdAt}], total, page, size, summary[{kind, outcome, count}]}' }
+        '403': { description: not ADMIN }
   /knowledge/documents:
     post:
       tags: [documents]
@@ -238,6 +250,10 @@ components:
         answer: { type: string }
         citations: { type: array, items: { $ref: '#/components/schemas/Citation' } }
         grounded: { type: boolean, description: false when nothing relevant was found and no model answer was produced }
+        guardrails:
+          type: array
+          items: { type: string }
+          description: ADR-0009 signals raised (PII_MASKED, PROMPT_BLOCKED, UNTRUSTED_CONTENT, OUTPUT_PII, PROMPT_LEAK, UNVERIFIED_REFERENCE)
         model: { type: string, description: chat deployment name or "local-extractive" }
     Error:
       type: object

@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     auth_base_url: str = "http://auth-service:3001"
     auth_jwks_url: str = "http://auth-service:3001/.well-known/jwks.json"
     policy_service_url: str = "http://policy-service:8081"
+    kyc_service_url: str = "http://kyc-service:8006"  # empty -> no KYC gate on filing (ADR-0008)
     jwt_issuer: str = "insurance-auth"
     jwt_audience: str = "insurance-platform"
     service_client_id: str = "claims-service"

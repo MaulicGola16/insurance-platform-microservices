@@ -12,9 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from app.core import errors
 from app.core.security import Principal
 from app.models.knowledge import Chunk, Document, RagAudit
-from app.services.guardrails import detect_prompt_injection, mask_pii
+from app.services.ai_guardrails import (
+    check_output,
+    collect_refs_and_amounts,
+    mask_pii,
+    scan_untrusted,
+    validate_prompt,
+)
+from app.services.guardrail_events import GuardrailLog, event_row
 from app.services.ingestion import chunk_text, extract_text
-from app.services.llm import Answerer, Embedder
+from app.services.llm import SYSTEM_PROMPT, Answerer, Embedder
 from app.services.object_store import ObjectStore, StorageError
 
 log = structlog.get_logger()
@@ -70,8 +77,10 @@ class KnowledgeService:
         min_score: float,
         top_k: int,
         store: ObjectStore | None = None,
+        guardrails: GuardrailLog | None = None,
     ) -> None:
         self.sessions = async_sessionmaker(engine, expire_on_commit=False)
+        self.guardrails = guardrails or GuardrailLog(self.sessions, "rag-service")
         self.embedder = embedder
         self.answerer = answerer
         self.min_score = min_score
@@ -305,21 +314,62 @@ class KnowledgeService:
         product_type: str | None = None,
         plan_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
-        masked = mask_pii(question)
-        if detect_prompt_injection(question):
-            log.warning("guardrail.prompt_injection", source="question")
+        check = validate_prompt(question, max_chars=2000)
+        masked = check.masked
+        signals = list(check.signals)
+        actor = {"actor_id": principal.sub, "actor_role": principal.role}
+        if not check.allowed:
+            log.warning("guardrail.prompt_blocked", source="question", code=check.code)
+            await self.guardrails.record(
+                "PROMPT_BLOCKED",
+                "BLOCKED",
+                **actor,
+                resource_type="KNOWLEDGE_ASK",
+                detail={"code": check.code, "signals": check.signals},
+            )
             await self._audit(principal, masked, INJECTION_ANSWER, [], "guardrail", flagged=True)
-            return {"answer": INJECTION_ANSWER, "citations": [], "grounded": False, "model": "guardrail"}
+            return {
+                "answer": INJECTION_ANSWER,
+                "citations": [],
+                "grounded": False,
+                "model": "guardrail",
+                "guardrails": sorted({*signals, "PROMPT_BLOCKED"}),
+            }
 
         hits = await self.search(principal, masked, self.top_k, product_type, plan_id)
         usable = []
+        events = []
         for h in hits:
             if h.score < self.min_score:
                 continue
-            if detect_prompt_injection(h.content):
+            if flags := scan_untrusted(h.content):
                 log.warning("guardrail.prompt_injection", source="chunk", chunkId=str(h.chunk_id))
+                signals.append("UNTRUSTED_CONTENT")
+                events.append(
+                    event_row(
+                        "UNTRUSTED_CONTENT",
+                        "FLAGGED",
+                        **actor,
+                        resource_type="KNOWLEDGE_CHUNK",
+                        resource_id=str(h.chunk_id),
+                        detail={"signals": flags, "documentId": str(h.document_id)},
+                    )
+                )
                 continue
             usable.append(h)
+        # RECORD_ACCESS: which documents the model was shown, for whom (audience filter applied in search)
+        for doc_id in dict.fromkeys(str(h.document_id) for h in usable):
+            events.append(
+                event_row(
+                    "RECORD_ACCESS",
+                    "ALLOWED",
+                    **actor,
+                    resource_type="KNOWLEDGE_DOCUMENT",
+                    resource_id=doc_id,
+                    detail={"purpose": "knowledge-answer"},
+                )
+            )
+        await self.guardrails.record_many(events)
         if not usable:
             await self._audit(principal, masked, NOT_FOUND_ANSWER, [], self.answerer.model_id, flagged=False)
             return {
@@ -327,9 +377,31 @@ class KnowledgeService:
                 "citations": [],
                 "grounded": False,
                 "model": self.answerer.model_id,
+                "guardrails": sorted(set(signals)),
             }
 
         answer = await self.answerer.answer(masked, [h.content for h in usable])
+        refs: set[str] = set()
+        collect_refs_and_amounts([h.content for h in usable] + [masked], refs, set())
+        out = check_output(answer, known_refs=refs, system_prompt=SYSTEM_PROMPT, check_amounts=False)
+        answer = out.text
+        signals += out.signals
+        if out.blocked:
+            await self.guardrails.record(
+                "OUTPUT_BLOCKED",
+                "BLOCKED",
+                **actor,
+                resource_type="KNOWLEDGE_ANSWER",
+                detail={"signals": out.signals},
+            )
+        elif out.signals:
+            await self.guardrails.record(
+                "OUTPUT_REDACTED",
+                "REDACTED",
+                **actor,
+                resource_type="KNOWLEDGE_ANSWER",
+                detail={"signals": out.signals, "count": len(out.unverified)},
+            )
         cited = [usable[n - 1] for n in cited_blocks(answer, len(usable))]
         citations = [
             {
@@ -343,8 +415,14 @@ class KnowledgeService:
         sources = [
             {"documentId": str(h.document_id), "chunkId": str(h.chunk_id), "score": h.score} for h in cited
         ]
-        await self._audit(principal, masked, answer, sources, self.answerer.model_id, flagged=False)
-        return {"answer": answer, "citations": citations, "grounded": True, "model": self.answerer.model_id}
+        await self._audit(principal, masked, answer, sources, self.answerer.model_id, flagged=out.blocked)
+        return {
+            "answer": answer,
+            "citations": [] if out.blocked else citations,
+            "grounded": not out.blocked,
+            "model": self.answerer.model_id,
+            "guardrails": sorted(set(signals)),
+        }
 
     async def _audit(
         self,

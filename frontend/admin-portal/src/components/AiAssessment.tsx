@@ -2,24 +2,31 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { date, rupees } from './Records';
 import './admin-views.css';
 
-// AI pre-assessment of a claim (ADR-0007). The AI only recommends; the officer accepts (which applies the verdict)
-// or overrides it with a note and decides manually. Contract: specs/contracts/openapi/claims.yaml.
-type RuleCheck = { code: string; label: string; passed: boolean | null; detail: string };
-type Finding = { documentId: string; detectedType: string; matchesDeclaredType: boolean; keyFacts: string[]; concerns: string[] };
+// AI pre-assessment of a claim (ADR-0007, v2). Advisory only: the officer accepts (which applies the verdict) or
+// overrides it with a note and decides manually. Every finding cites its sources; the system removed any it invented.
+type RuleCheck = { code: string; label: string; passed: boolean | null; detail: string; kind?: 'RULE' | 'INFO' };
+type DocFinding = { documentId: string; detectedType: string; matchesDeclaredType: boolean; keyFacts: string[]; concerns: string[] };
+export type Finding = { stance: 'SUPPORTS' | 'CONCERN' | 'MISSING'; text: string; sources: string[] };
+export type RedFlag = { severity: 'HIGH' | 'MEDIUM' | 'LOW'; text: string };
+type Wording = { ref: string; title: string; excerpt: string };
 export type Assessment = {
   id: string;
   claimId: string;
   status: 'PENDING' | 'COMPLETED' | 'FAILED';
-  recommendation: 'APPROVE' | 'REJECT' | 'NEEDS_MORE_INFO' | null;
-  confidence: number | null;
+  recommendation: 'APPROVE' | 'REJECT' | 'NEEDS_MORE_INFO' | 'INSUFFICIENT_EVIDENCE' | null;
+  confidenceBand: 'LOW' | 'MEDIUM' | 'HIGH' | null;
   suggestedAmount: number | null;
   summary: string | null;
   decisionReason: string | null;
-  reasons: string[];
+  findings: Finding[];
   ruleChecks: RuleCheck[];
-  documentFindings: Finding[];
+  documentFindings: DocFinding[];
   missingInformation: string[];
-  redFlags: string[];
+  redFlags: RedFlag[];
+  sources?: Record<string, { documentId: string; fileName: string }>;
+  wording?: Wording[];
+  claimant?: { name: string | null; age: number | null; kycVerified: boolean } | null;
+  history?: { total: number; approvedOrPaid: number; rejected: number; open: number } | null;
   model: string | null;
   error: string | null;
   stale: boolean;
@@ -31,14 +38,16 @@ export type Assessment = {
 };
 type ClaimLike = { id: string; status: string; claimedAmount: number; documents: { id: string; fileName: string }[] };
 
-const RECOMMENDATION: Record<string, { label: string; cls: string }> = {
+export const RECOMMENDATION: Record<string, { label: string; cls: string }> = {
   APPROVE: { label: 'Approve', cls: 'status-approved' },
   REJECT: { label: 'Reject', cls: 'status-rejected' },
   NEEDS_MORE_INFO: { label: 'Needs more information', cls: 'status-open' },
+  INSUFFICIENT_EVIDENCE: { label: 'Insufficient evidence', cls: 'status-open' },
 };
+const STANCE: Record<Finding['stance'], string> = { SUPPORTS: 'supports', CONCERN: 'concern', MISSING: 'missing' };
 const ERRORS: Record<string, string> = {
   MODEL_UNAVAILABLE: 'The AI model could not be reached.',
-  INVALID_MODEL_OUTPUT: 'The AI returned an answer that could not be used.',
+  INVALID_MODEL_OUTPUT: 'The AI returned an answer that failed validation.',
   CONTENT_FILTERED: 'The AI provider blocked this content.',
   TIMED_OUT: 'The check did not finish in time.',
   INTERNAL_ERROR: 'An unexpected error stopped the check.',
@@ -60,6 +69,21 @@ export function acceptLabel(recommendation: string | null): string {
   return 'Accept: request more information';
 }
 
+/** "DOC-1" → the file name, "WORDING-2" → the clause title; unknown ids stay as they are. */
+export function sourceLabel(ref: string, a: Pick<Assessment, 'sources' | 'wording'>): string {
+  if (a.sources?.[ref]) return a.sources[ref].fileName;
+  const w = a.wording?.find((x) => x.ref === ref);
+  if (w) return w.title;
+  return ref.toLowerCase();
+}
+
+function checkMark(c: RuleCheck) {
+  if (c.kind === 'INFO') return { cls: 'info', text: 'INFO' };
+  if (c.passed === true) return { cls: 'pass', text: 'PASS' };
+  if (c.passed === false) return { cls: 'fail', text: 'FAIL' };
+  return { cls: 'info', text: '?' };
+}
+
 type Props = {
   apiBase: string;
   token: string;
@@ -67,9 +91,10 @@ type Props = {
   claim: ClaimLike;
   errorMessage: (response: Response) => Promise<string>;
   onClaimUpdated: (claim: unknown) => void;
+  onLoaded?: (assessment: Assessment | null) => void;
 };
 
-export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClaimUpdated }: Props) {
+export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClaimUpdated, onLoaded }: Props) {
   const isAdmin = role === 'ADMIN';
   const [assessment, setAssessment] = useState<Assessment | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -77,20 +102,27 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const polls = useRef(0);
+  const onLoadedRef = useRef(onLoaded);
+  useEffect(() => { onLoadedRef.current = onLoaded; }, [onLoaded]);
   const auth = { Authorization: `Bearer ${token}` };
+
+  const show = useCallback((a: Assessment | null) => {
+    setAssessment(a);
+    onLoadedRef.current?.(a);
+  }, []);
 
   const load = useCallback(async () => {
     try {
       const response = await fetch(`${apiBase}/claims/${claim.id}/assessments/latest`, { headers: { Authorization: `Bearer ${token}` } });
-      if (response.status === 404) { setAssessment(null); return; }
+      if (response.status === 404) { show(null); return; }
       if (!response.ok) throw new Error(await errorMessage(response));
-      setAssessment(await response.json() as Assessment);
+      show(await response.json() as Assessment);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load the AI assessment');
     } finally {
       setLoaded(true);
     }
-  }, [apiBase, token, claim.id, errorMessage]);
+  }, [apiBase, token, claim.id, errorMessage, show]);
 
   useEffect(() => { setMode(null); polls.current = 0; void load(); }, [load]);
   useEffect(() => {
@@ -106,7 +138,7 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
       const response = await fetch(`${apiBase}/claims/${claim.id}/assessments`, { method: 'POST', headers: auth });
       if (!response.ok) { const m = await errorMessage(response); throw new Error(REVIEW_ERRORS[m] || m); }
       polls.current = 0;
-      setAssessment(await response.json() as Assessment);
+      show(await response.json() as Assessment);
       setMode(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not start the check');
@@ -131,7 +163,7 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
       });
       if (!response.ok) { const m = await errorMessage(response); throw new Error(REVIEW_ERRORS[m] || m); }
       const result = await response.json() as { claim: unknown; assessment: Assessment };
-      setAssessment(result.assessment);
+      show(result.assessment);
       setMode(null);
       onClaimUpdated(result.claim);
     } catch (reason) {
@@ -150,7 +182,7 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
   return (
     <section className="ai-panel" aria-label="AI assessment">
       <div className="panel-heading">
-        <h3 className="subhead">AI assessment <small className="muted">recommendation only · you decide</small></h3>
+        <h3 className="subhead">AI review <small className="muted">(advisory)</small></h3>
         {canRun && <button type="button" className="secondary" onClick={() => void run()} disabled={busy}>{assessment ? 'Run again' : 'Run AI assessment'}</button>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
@@ -163,32 +195,57 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
       ) : (
         <>
           <div className="verdict">
-            {rec && <span className={`pill verdict-pill ${rec.cls}`}>AI recommends: {rec.label}</span>}
-            <span>Confidence <b>{assessment.confidence}%</b></span>
-            {assessment.suggestedAmount != null && <span>Suggested amount <b>{rupees(assessment.suggestedAmount)}</b> of {rupees(claim.claimedAmount)}</span>}
-            <small className="muted">{assessment.model} · {date(assessment.completedAt)}</small>
+            <span className="muted">AI recommendation</span>
+            {rec && <span className={`pill verdict-pill ${rec.cls}`}>{rec.label}</span>}
+            {assessment.confidenceBand && <span><b>{assessment.confidenceBand.toLowerCase()}</b> confidence</span>}
+            {assessment.suggestedAmount != null && <span>Suggested <b>{rupees(assessment.suggestedAmount)}</b> of {rupees(claim.claimedAmount)}</span>}
+            <small className="muted">read by {assessment.model} · {date(assessment.completedAt)}</small>
           </div>
+          <div className="advisory" role="note">AI recommendation for the claims officer. It is advisory only: the decision and the amount are yours. Check the cited documents before relying on it.</div>
           {assessment.stale && <div className="error">Documents changed after this check. Run it again before accepting.</div>}
           {assessment.summary && <p className="claim-description">{assessment.summary}</p>}
 
-          <table className="data-table checks">
-            <caption className="visually-hidden">Rule checks</caption>
-            <tbody>{assessment.ruleChecks.map((c) => (
-              <tr key={c.code}>
-                <td><span className={`check ${c.passed === true ? 'ok' : c.passed === false ? 'bad' : 'unknown'}`}>{c.passed === true ? '✓' : c.passed === false ? '✕' : '?'}</span> {c.label}</td>
-                <td className="muted">{c.detail}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+          {(assessment.claimant || assessment.history) && (
+            <dl className="claim-facts context-cards">
+              {assessment.claimant && <div><dt>Claimant</dt><dd>{assessment.claimant.name || 'Unverified'}{assessment.claimant.age != null ? `, age ${assessment.claimant.age}` : ''}{assessment.claimant.kycVerified ? ' · KYC verified' : ''}</dd></div>}
+              {assessment.history && <div><dt>Claim history</dt><dd>{assessment.history.total} other claim(s) by this customer</dd></div>}
+            </dl>
+          )}
+
+          {assessment.findings.length > 0 && (
+            <div>
+              <h4 className="mini-head">Findings</h4>
+              <ul className="stance-list">{assessment.findings.map((f, i) => (
+                <li key={`${f.stance}-${i}`}>
+                  <b className={`stance ${f.stance.toLowerCase()}`}>{STANCE[f.stance]}</b> {f.text}{' '}
+                  {f.sources.length ? f.sources.map((s) => <span key={s} className="source-chip" title={s}>{sourceLabel(s, assessment)}</span>)
+                    : <span className="source-chip none">no source</span>}
+                </li>
+              ))}</ul>
+            </div>
+          )}
 
           {assessment.redFlags.length > 0 && (
-            <div className="flags"><b>Red flags</b><ul>{assessment.redFlags.map((f) => <li key={f}>{f}</li>)}</ul></div>
+            <div>
+              <h4 className="mini-head">Risk flags</h4>
+              <ul className="flag-list">{assessment.redFlags.map((f) => (
+                <li key={f.text}><span className={`severity ${f.severity.toLowerCase()}`}>{f.severity.toLowerCase()}</span> {f.text}</li>
+              ))}</ul>
+            </div>
           )}
-          {assessment.reasons.length > 0 && <div><b>Reasons</b><ul>{assessment.reasons.map((r) => <li key={r}>{r}</li>)}</ul></div>}
-          {assessment.missingInformation.length > 0 && <div><b>Missing information</b><ul>{assessment.missingInformation.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+          {assessment.missingInformation.length > 0 && <div><h4 className="mini-head">Missing information</h4><ul>{assessment.missingInformation.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+
+          <div>
+            <h4 className="mini-head">Rule checks</h4>
+            <ul className="rule-list">{assessment.ruleChecks.map((c) => {
+              const mark = checkMark(c);
+              return <li key={c.code}><span className={`rule-mark ${mark.cls}`}>{mark.text}</span> {c.label}: <span className="muted">{c.detail}</span></li>;
+            })}</ul>
+          </div>
+
           {assessment.documentFindings.length > 0 && (
             <details>
-              <summary>Document findings ({assessment.documentFindings.length})</summary>
+              <summary>Documents checked ({assessment.documentFindings.length})</summary>
               <ul className="findings">{assessment.documentFindings.map((f) => (
                 <li key={f.documentId}>
                   <b>{fileName(f.documentId)}</b> <small className="muted">read as {f.detectedType}{f.matchesDeclaredType ? '' : ' — does not match the declared type'}</small>
@@ -196,6 +253,15 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
                   {f.concerns.length > 0 && <div className="concern">{f.concerns.join(' · ')}</div>}
                 </li>
               ))}</ul>
+            </details>
+          )}
+          {assessment.wording && assessment.wording.length > 0 && (
+            <details>
+              <summary>Why the AI suggests this</summary>
+              <p className="muted">Policy wording checked:</p>
+              {assessment.wording.map((w) => (
+                <details key={w.ref} className="wording"><summary>{w.title} <small className="muted">{w.ref.toLowerCase()}</small></summary><p>{w.excerpt}</p></details>
+              ))}
             </details>
           )}
 
@@ -218,7 +284,7 @@ export function AiAssessment({ apiBase, token, role, claim, errorMessage, onClai
                   <label>{mode === 'OVERRIDE' ? 'Why are you overriding the AI? (required)' : 'Reason shown to the customer'}
                     <textarea name="note" maxLength={1000} required={mode === 'OVERRIDE'} defaultValue={mode === 'ACCEPT' ? assessment.decisionReason || '' : ''} />
                   </label>
-                  {mode === 'OVERRIDE' && <small className="muted">The claim stays as it is; decide it with the buttons below.</small>}
+                  {mode === 'OVERRIDE' && <small className="muted">The claim stays as it is; decide it in the decision panel.</small>}
                   <div className="actions">
                     <button type="submit" className={mode === 'OVERRIDE' ? 'danger' : 'primary'} disabled={busy}>{busy ? 'Saving…' : mode === 'OVERRIDE' ? 'Confirm override' : 'Confirm and apply'}</button>
                     <button type="button" className="secondary" onClick={() => setMode(null)} disabled={busy}>Cancel</button>

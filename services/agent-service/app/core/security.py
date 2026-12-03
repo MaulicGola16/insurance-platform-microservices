@@ -85,6 +85,13 @@ async def _principal(request: Request) -> Principal | None:
     return await verifier.verify(header[7:].strip())
 
 
+async def require_admin(request: Request) -> Principal:
+    principal = await require_user(request)
+    if principal.role != "ADMIN":
+        raise errors.forbidden()
+    return principal
+
+
 async def require_user(request: Request) -> Principal:
     """Every assistant route needs an end-user JWT; SERVICE tokens are refused (403)."""
     principal = await _principal(request)

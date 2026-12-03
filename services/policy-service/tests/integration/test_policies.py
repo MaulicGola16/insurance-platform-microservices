@@ -118,6 +118,39 @@ async def test_purchase_quote_errors(ctx, setup, status, code):
     assert (resp.status_code, resp.json()["code"]) == (status, code)
 
 
+async def test_ineligible_cover_is_refused_before_the_quote_is_consumed(ctx):
+    reason = {"code": "KYC_REQUIRED", "message": "Cover above ₹1,00,000 needs verified KYC"}
+    ctx.upstreams.ineligible[CUSTOMER_A] = [reason]
+    resp, qid = await buy(ctx, si=50_000_000)
+    assert (resp.status_code, resp.json()["code"]) == (422, "NOT_ELIGIBLE")
+    assert resp.json()["details"] == [{"field": "KYC_REQUIRED", "issue": reason["message"]}]
+    assert_contract(resp)
+    assert ctx.upstreams.quotes[qid]["status"] == "ACTIVE"  # still usable after KYC
+    assert ctx.upstreams.kyc_requests[-1] == {
+        "customer": CUSTOMER_A, "productType": "HEALTH", "sumInsured": "50000000", "age": "40"
+    }
+    del ctx.upstreams.ineligible[CUSTOMER_A]
+    ok = await ctx.client.post("/policies", json={"quoteId": qid}, headers=ctx.auth(CUSTOMER_A, "CUSTOMER"))
+    assert ok.status_code == 201
+
+
+async def test_eligibility_fails_closed_when_kyc_is_down(ctx):
+    ctx.upstreams.kyc_down = True
+    resp, qid = await buy(ctx)
+    assert (resp.status_code, resp.json()["code"]) == (503, "DEPENDENCY_UNAVAILABLE")
+    assert ctx.upstreams.quotes[qid]["status"] == "ACTIVE"
+
+
+async def test_agent_purchase_checks_the_customers_eligibility(ctx):
+    ctx.upstreams.ineligible[CUSTOMER_A] = [{"code": "AGE_MISMATCH", "message": "Quoted age differs"}]
+    qid = ctx.upstreams.add_quote()
+    resp = await ctx.client.post(
+        "/policies", json={"quoteId": qid, "customerId": CUSTOMER_A}, headers=ctx.auth(AGENT_1, "AGENT")
+    )
+    assert (resp.status_code, resp.json()["code"]) == (422, "NOT_ELIGIBLE")
+    assert ctx.upstreams.kyc_requests[-1]["customer"] == CUSTOMER_A
+
+
 async def test_life_requires_nominee_and_quote_is_not_consumed(ctx):
     qid = ctx.upstreams.add_quote(plan=LIFE_PLAN, product="LIFE", total=892_080, si=1_000_000_000)
     resp = await ctx.client.post("/policies", json={"quoteId": qid}, headers=ctx.auth(CUSTOMER_A, "CUSTOMER"))

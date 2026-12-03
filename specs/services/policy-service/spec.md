@@ -41,6 +41,12 @@ System of record for insurance policies: create a policy from a locked quote, ac
 - **BR-13** Visibility: CUSTOMER → `customerId = sub`; AGENT → `agentId = sub`; ADMIN → all. A CUSTOMER requesting another customer's policy by id gets 404 `POLICY_NOT_FOUND` (constitution rule 6); an AGENT outside scope gets 403; lists are always filtered. `/internal/**` requires a SERVICE token.
 - **BR-14** Document download only for `ACTIVE` or `EXPIRED` policies; if the PDF is not generated yet → 409 `DOCUMENT_NOT_READY`.
 - **BR-15** Every state change and its event are committed in **one DB transaction** via the outbox.
+- **BR-16** **Cover eligibility** (ADR-0008): before the quote is consumed, policy-service asks kyc-service
+  `GET /internal/kyc/{customerId}/eligibility?productType&sumInsured&age` (SERVICE token). Not eligible → 422
+  `NOT_ELIGIBLE` with `details[].field` = `KYC_REQUIRED | AGE_MISMATCH | INCOME_PROOF_REQUIRED |
+  EXCEEDS_INCOME_MULTIPLE`; the quote stays usable. kyc-service down → 503 (fail closed). Renewals are checked only
+  when the sum insured goes up. Tiers: ≤ ₹1,00,000 none; ≤ ₹5,00,000 verified KYC and quoted age = verified age;
+  above that also verified income and cover ≤ income × 10 (HEALTH) / 20 (LIFE).
 
 ## API
 Contract: [`specs/contracts/openapi/policy.yaml`](../../contracts/openapi/policy.yaml)

@@ -72,8 +72,18 @@ def _expected_auth(req: httpx.Request, account: str) -> str:
     h = req.headers
     length = h.get("content-length", "")
     parts = [
-        req.method, "", "", "" if length == "0" else length, "", h.get("content-type", ""),
-        "", "", "", "", "", "",
+        req.method,
+        "",
+        "",
+        "" if length == "0" else length,
+        "",
+        h.get("content-type", ""),
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
     ]
     xms_headers = sorted((k.lower(), v) for k, v in h.items() if k.lower().startswith("x-ms-"))
     xms = "".join(f"{k}:{v}\n" for k, v in xms_headers)

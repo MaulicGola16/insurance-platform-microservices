@@ -32,7 +32,8 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Quote not found or expired (code QUOTE_EXPIRED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Quote already used (code QUOTE_USED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: quote-service unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'Customer not eligible for this sum insured (code NOT_ELIGIBLE; details[].field = KYC_REQUIRED | AGE_MISMATCH | INCOME_PROOF_REQUIRED | EXCEEDS_INCOME_MULTIPLE). ADR-0008', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: quote-service or kyc-service unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     get:
       tags: [policies]
       summary: List policies — CUSTOMER own; AGENT assigned customers; ADMIN all

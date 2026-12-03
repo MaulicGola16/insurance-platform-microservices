@@ -40,6 +40,20 @@ Let customers file claims against active policies, upload supporting documents a
 - **BR-14** Only ADMIN reviews, only the latest `COMPLETED` assessment, once (`ASSESSMENT_ALREADY_REVIEWED`), and not when
   documents changed after it (`ASSESSMENT_STALE`). `ACCEPT` applies the verdict through the BR-5/BR-6 rules;
   `OVERRIDE` requires a note and changes nothing else.
+- **BR-16** A claim can only be filed by a customer whose KYC is VERIFIED (ADR-0008): claims-service asks kyc-service
+  `GET /internal/kyc/{customerId}`; not verified → 409 `KYC_NOT_VERIFIED`; kyc-service down → 503
+  `KYC_SERVICE_UNAVAILABLE`.
+- **BR-17** AI guardrails (ADR-0009): every record the assessment reads (policy, documents) is logged as
+  `RECORD_ACCESS`; instructions found in documents or the description as `UNTRUSTED_CONTENT`; a verdict corrected by
+  BR-13 or rejected by schema validation as `OUTPUT_INVALID`. ADMIN reads them at `GET /claims/guardrail-events`.
+- **BR-18** Assessment v2 (ADR-0007 §v2): findings carry a stance (`SUPPORTS | CONCERN | MISSING`) and cite source ids
+  from the set the model was given (`CLAIM, POLICY, RULES, HISTORY, DOC-n, WORDING-n`); other citations are removed
+  and flagged. Confidence is a band `LOW | MEDIUM | HIGH` (lowered to LOW when no finding cites a valid source); red
+  flags have a severity. `INSUFFICIENT_EVIDENCE` behaves like `NEEDS_MORE_INFO` on ACCEPT. Earlier claims of the
+  customer are given as context only: a `REJECT` whose only concerns cite `HISTORY` becomes `NEEDS_MORE_INFO`.
+- **BR-19** Timeline: filing, document uploads, review start, every status change (with its reason) and accepted
+  information requests are recorded in the same transaction. Assigned AGENT / ADMIN add notes, customer-visible by
+  default or internal. Customers see only customer-visible entries of their own claims.
 - **BR-15** Customers see only `assessmentStatus` (`NONE | PENDING | AWAITING_REVIEW | FAILED | REVIEWED`) and the items
   a human requested; never the AI verdict, confidence or reasons.
 
@@ -57,6 +71,9 @@ Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims
 | POST | `/claims/{claimId}/assessments` | owner, ADMIN | BR-12; 202, runs in background |
 | GET | `/claims/{claimId}/assessments/latest` | AGENT, ADMIN | full AI output |
 | POST | `/claims/{claimId}/assessments/{assessmentId}/review` | ADMIN | BR-14 |
+| GET | `/claims/guardrail-events` | ADMIN | BR-17 |
+| GET | `/claims/{claimId}/timeline` | owner, assigned AGENT, ADMIN | BR-19 |
+| POST | `/claims/{claimId}/notes` | assigned AGENT, ADMIN | BR-19 |
 | GET | `/health` | public | |
 
 ## Events
@@ -71,6 +88,7 @@ Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims
 | Caller not policy owner / not allowed to view / non-ADMIN status change | 403 | `FORBIDDEN` |
 | Policy or claim or document not found | 404 | `NOT_FOUND` |
 | Invalid status transition | 409 | `INVALID_STATE` |
+| Customer KYC not verified (BR-16) | 409 | `KYC_NOT_VERIFIED` |
 | File > 10 MB | 413 | `FILE_TOO_LARGE` |
 | File type not pdf/jpeg/png by magic bytes | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | Policy not ACTIVE | 422 | `POLICY_NOT_ACTIVE` |

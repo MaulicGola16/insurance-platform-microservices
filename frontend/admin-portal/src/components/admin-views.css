@@ -73,3 +73,46 @@
 .findings li { padding: 8px 10px; border: 1px solid #edf1ee; border-radius: 6px; background: white; }
 .concern { color: #8a2e22; }
 .ai-panel details summary { cursor: pointer; font-weight: 600; }
+
+/* AI guardrails dashboard (ADR-0009) */
+.guardrail-tiles { margin-top: 0; }
+
+/* Claim detail v2: main column + decision side panel (sticky) */
+.claim-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.claim-side { position: sticky; top: 12px; display: grid; gap: 14px; }
+.side-card { border: 1px solid #dde5df; border-radius: 8px; padding: 14px 16px; background: white; display: grid; gap: 10px; }
+.side-title { margin: 0; font-size: 15px; color: #17382f; }
+.side-card .decision-form { margin-top: 0; }
+.side-card textarea { font: inherit; border: 1px solid #c8d4cd; border-radius: 6px; padding: 8px 10px; min-height: 80px; resize: vertical; }
+.check-label { font-size: 13px; font-weight: 400; color: #34443d; }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid #dde5df; display: grid; gap: 12px; }
+.timeline li { position: relative; display: grid; gap: 2px; font-size: 13px; }
+.timeline li::before { content: ""; position: absolute; left: -20px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: #1f6b58; }
+.timeline li.internal::before { background: #b8892c; }
+@media (max-width: 1100px) { .claim-layout { grid-template-columns: 1fr; } .claim-side { position: static; } }
+
+/* AI review v2 */
+.advisory { padding: 10px 12px; border-left: 3px solid #b8892c; background: #fbf6e9; border-radius: 4px; color: #4d4128; font-size: 13px; }
+.mini-head { margin: 4px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: #5f6e67; }
+.stance-list, .flag-list, .rule-list { list-style: none; padding: 0 !important; margin: 0; display: grid; gap: 6px; }
+.stance { text-transform: lowercase; margin-right: 4px; }
+.stance.supports { color: #1f6b58; }
+.stance.concern { color: #8a5a00; }
+.stance.missing { color: #5f6e67; }
+.source-chip { display: inline-block; margin: 0 4px 0 0; padding: 0 6px; border-radius: 4px; background: #eef3f0; color: #4a5a53; font: 11px ui-monospace, Consolas, monospace; text-transform: uppercase; }
+.source-chip.none { background: #fbe4e0; color: #7c2d20; }
+.severity { display: inline-block; min-width: 58px; text-align: center; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: capitalize; }
+.severity.high { background: #fbe4e0; color: #7c2d20; }
+.severity.medium { background: #fff1d6; color: #6e4a00; }
+.severity.low { background: #eef3f0; color: #4a5a53; }
+.rule-mark { display: inline-block; min-width: 38px; font: 700 11px ui-monospace, Consolas, monospace; }
+.rule-mark.pass { color: #1f6b58; }
+.rule-mark.fail { color: #7c2d20; }
+.rule-mark.info { color: #6b6b63; }
+.context-cards { margin-top: 4px; }
+.wording { margin: 6px 0 0 12px; }
+.wording p { margin: 6px 0; white-space: pre-wrap; color: #34443d; }
+
+.check-label input { width: auto; height: auto; min-height: 0; margin: 0; }
+.check-label { display: flex; align-items: center; gap: 8px; }
+.decision-form .check-label { display: flex; align-items: center; gap: 8px; font-weight: 400; }
