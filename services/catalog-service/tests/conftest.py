@@ -145,7 +145,7 @@ async def ctx(database_url: str, rsa_key: rsa.RSAPrivateKey) -> Any:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
         await conn.execute(text("TRUNCATE plans, products CASCADE"))
-    await seed_catalog(engine, FIXED_NOW)
+    await seed_catalog(engine, FIXED_NOW, extras=False)
     jwks = JwksStub(rsa_key)
     clock = Clock()
     settings = Settings(database_url=database_url, auth_jwks_url=jwks.url, log_level="WARNING")

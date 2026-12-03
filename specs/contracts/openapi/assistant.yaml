@@ -20,6 +20,35 @@ security:
   - bearerAuth: []
 
 paths:
+  /assistant/recommendations:
+    post:
+      summary: AI policy finder (ADR-0010). Ranks buyable catalogue plans for the caller's profile; guidance, not advice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [age]
+              properties:
+                productType: { type: string, enum: [HEALTH, MOTOR, LIFE], nullable: true }
+                age: { type: integer, minimum: 18, maximum: 80 }
+                familyMembers: { type: integer, minimum: 1, maximum: 8, default: 1 }
+                children: { type: integer, minimum: 0, maximum: 6, default: 0 }
+                annualIncome: { type: integer, nullable: true, description: paise }
+                annualBudget: { type: integer, nullable: true, description: paise per year }
+                vehicle: { type: string, enum: [NONE, CAR, EV, TWO_WHEELER, COMMERCIAL], default: NONE }
+                vehicleAgeYears: { type: integer, minimum: 0, maximum: 30, default: 0 }
+                preExistingConditions: { type: boolean, default: false }
+                hasEmployerCover: { type: boolean, default: false }
+                goals: { type: array, maxItems: 10, items: { type: string, enum: [HOSPITAL_COVER, FAMILY, MATERNITY, SENIOR, TOP_UP, CRITICAL_ILLNESS, VEHICLE, LIFE_PROTECTION, SAVINGS, CHILD_EDUCATION] } }
+                notes: { type: string, maxLength: 500, description: untrusted free text, validated (ADR-0009) }
+      responses:
+        '200':
+          description: 'blocked, summary, considered (shortlist size), model, guardrails[], questionsToConsider[], recommendations[{productId, productName, productType, planId, planName, suggestedSumInsured, sumInsuredOptions, startingPremium, fit: HIGH|MEDIUM|LOW, reasons[], watchOuts[], eligibility: {eligible, reasons[]} | null}]'
+        '400': { description: VALIDATION_ERROR }
+        '429': { description: rate limited at the gateway }
   /assistant/guardrail-events:
     get:
       summary: AI guardrail and record-access log of this service (ADMIN, ADR-0009). Metadata only, never prompts or replies

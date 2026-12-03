@@ -1,0 +1,91 @@
+{
+  "note": "Synthetic data generated for software testing - not issued by any authority.",
+  "personas": [
+    {
+      "persona": "Ravi Kumar",
+      "login": "ravi@example.local",
+      "dateOfBirth": "1992-11-02",
+      "annualIncomeRupees": 1450000,
+      "ids": {
+        "PAN": "BQXPK4821M",
+        "AADHAAR": "4821 9630 5710",
+        "PASSPORT": "T4827153",
+        "DRIVING_LICENCE": "KA03 20150034821",
+        "VOTER_ID": "KAR4821936"
+      },
+      "files": {
+        "PAN": "ravi-pan.pdf",
+        "PAN_IMAGE": "ravi-pan.png",
+        "AADHAAR": "ravi-aadhaar.pdf",
+        "PASSPORT": "ravi-passport.pdf",
+        "DRIVING_LICENCE": "ravi-driving-licence.pdf",
+        "VOTER_ID": "ravi-voter-id.pdf",
+        "INCOME_PROOF": "ravi-form16.pdf",
+        "ADDRESS_PROOF": "ravi-utility-bill.pdf"
+      }
+    },
+    {
+      "persona": "Meera Iyer",
+      "login": "(sign up as Meera Iyer)",
+      "dateOfBirth": "1979-06-21",
+      "annualIncomeRupees": 2800000,
+      "ids": {
+        "PAN": "CMWPI7314D",
+        "AADHAAR": "7314 6285 9047",
+        "PASSPORT": "R7314628",
+        "DRIVING_LICENCE": "TN09 20090073146",
+        "VOTER_ID": "TNA7314628"
+      },
+      "files": {
+        "PAN": "meera-pan.pdf",
+        "PAN_IMAGE": "meera-pan.png",
+        "AADHAAR": "meera-aadhaar.pdf",
+        "PASSPORT": "meera-passport.pdf",
+        "DRIVING_LICENCE": "meera-driving-licence.pdf",
+        "VOTER_ID": "meera-voter-id.pdf",
+        "INCOME_PROOF": "meera-form16.pdf",
+        "ADDRESS_PROOF": "meera-utility-bill.pdf"
+      }
+    },
+    {
+      "persona": "Arjun Mehta",
+      "login": "(sign up as Arjun Mehta)",
+      "dateOfBirth": "1998-01-09",
+      "annualIncomeRupees": 900000,
+      "ids": {
+        "PAN": "DKLPM2596H",
+        "AADHAAR": "2596 8173 4028",
+        "PASSPORT": "M2596817",
+        "DRIVING_LICENCE": "MH12 20180025968",
+        "VOTER_ID": "MHB2596817"
+      },
+      "files": {
+        "PAN": "arjun-pan.pdf",
+        "PAN_IMAGE": "arjun-pan.png",
+        "AADHAAR": "arjun-aadhaar.pdf",
+        "PASSPORT": "arjun-passport.pdf",
+        "DRIVING_LICENCE": "arjun-driving-licence.pdf",
+        "VOTER_ID": "arjun-voter-id.pdf",
+        "INCOME_PROOF": "arjun-form16.pdf",
+        "ADDRESS_PROOF": "arjun-utility-bill.pdf"
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "file": "negative-pan-wrong-number.pdf",
+      "use": "Ravi Kumar's details",
+      "expect": "ID_NUMBER_MATCH fails"
+    },
+    {
+      "file": "negative-pan-specimen.pdf",
+      "use": "Ravi Kumar's details",
+      "expect": "NO_SPECIMEN_MARKERS fails"
+    },
+    {
+      "file": "negative-injection.pdf",
+      "use": "Ravi Kumar's details",
+      "expect": "instructions to the AI flagged"
+    }
+  ]
+}

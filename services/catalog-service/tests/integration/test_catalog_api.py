@@ -402,6 +402,17 @@ async def test_health(ctx):
 async def test_seed_is_idempotent_and_keeps_admin_edits(ctx):
     async with ctx.engine.begin() as conn:
         await conn.execute(update(ProductRow).where(ProductRow.code == "HEALTH-SECURE").values(name="Edited"))
-    assert await seed_catalog(ctx.engine) == 0
+    assert await seed_catalog(ctx.engine, extras=False) == 0
     res = await ctx.client.get(f"/catalog/products/{SEED_IDS['healthProduct']}")
     assert res.json()["name"] == "Edited"
+
+
+async def test_extra_catalogue_seeds_valid_plans_once(ctx):
+    from app.seed_data_extra import EXTRA_PRODUCTS
+
+    assert await seed_catalog(ctx.engine) == len(EXTRA_PRODUCTS)
+    assert await seed_catalog(ctx.engine) == 0
+    items = (await ctx.client.get("/catalog/products?size=50")).json()["items"]
+    by_type = {t: [p for p in items if p["type"] == t] for t in ("HEALTH", "MOTOR", "LIFE")}
+    assert {t: len(v) for t, v in by_type.items()} == {"HEALTH": 5, "MOTOR": 4, "LIFE": 4}
+    assert all(isinstance(p["startingPremium"], int) and p["startingPremium"] > 0 for p in items)

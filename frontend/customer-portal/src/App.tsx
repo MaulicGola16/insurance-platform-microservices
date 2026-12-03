@@ -8,11 +8,13 @@ import { Checkout } from './pages/Checkout';
 import { Claims } from './pages/Claims';
 import { Policies, Products, Quotes } from './pages/Coverage';
 import { Dashboard } from './pages/Dashboard';
+import { Finder } from './pages/Finder';
 
 type AuthResponse = { accessToken: string; refreshToken: string; user: User };
 
 export const NAV = [
   { to: '/', label: 'Dashboard', icon: '▦' },
+  { to: '/finder', label: 'AI policy finder', icon: '✦' },
   { to: '/products', label: 'Products', icon: '◫' },
   { to: '/quotes', label: 'Quotes', icon: '≡' },
   { to: '/policies', label: 'Policies', icon: '⛉' },
@@ -101,7 +103,7 @@ export function App() {
     }
   }, [token, signOut]);
 
-  useEffect(() => { void api<{ items?: Product[] }>('/catalog/products?size=20').then((d) => setProducts(d.items || [])).catch(() => undefined); }, []);
+  useEffect(() => { void api<{ items?: Product[] }>('/catalog/products?size=100').then((d) => setProducts(d.items || [])).catch(() => undefined); }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
   if (!user || !token) {
@@ -136,6 +138,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Dashboard userName={user.fullName} policies={policies} claims={claims} payments={payments} kycStatus={kycStatus} />} />
           <Route path="/products" element={<Products token={token} products={products} kycStatus={kycStatus} onError={setError} onQuote={(q) => setQuotes((c) => [q, ...c])} />} />
+          <Route path="/finder" element={<Finder token={token} onError={setError} onQuote={(q) => setQuotes((c) => [q, ...c])} />} />
           <Route path="/quotes" element={<Quotes token={token} quotes={quotes} onError={setError} onBought={(p, quoteId) => {
             setPolicies((c) => [p, ...c]);
             setQuotes((c) => c.map((q) => (q.id === quoteId ? { ...q, status: 'USED' } : q)));

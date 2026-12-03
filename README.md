@@ -156,6 +156,8 @@ docker compose -f infra/docker-compose.yml --env-file .env up -d policy-service 
 - Download the policy schedule PDF
 - File claims, attach typed supporting documents against a per-product checklist (PDF/JPEG/PNG, up to 10 MB, 5 per claim), and **submit them for review**. The customer sees progress only, never the AI's verdict.
 - AI assistant that answers from your own policies and the knowledge base, with sources
+- **AI policy finder** ([ADR-0010](specs/adr/0010-ai-policy-finder.md)): answer a few questions (age, family, income, budget, vehicle, goals) and get up to 3 plans you can actually buy, with reasons, watch-outs, a suggested cover and a KYC eligibility hint. The AI only ranks plans the system already shortlisted.
+- **Product filters**: category chips, search, budget and sort across 13 products (5 health, 4 motor, 4 life).
 - **KYC**: enter name, date of birth and ID (PAN / Aadhaar / passport / driving licence / voter ID), upload ID and optional income / address proof, submit. Needed to file claims and to buy cover above ₹1,00,000.
 
 **Admin / agent portal**
@@ -166,6 +168,8 @@ docker compose -f infra/docker-compose.yml --env-file .env up -d policy-service 
 - **AI guardrails dashboard** ([ADR-0009](specs/adr/0009-ai-guardrails.md)): blocked prompts, instructions found in documents, every record an AI flow read (allowed / denied), redacted or blocked replies and rejected model output — across the assistant, knowledge Q&A, claim assessment and KYC.
 - Knowledge base: upload PDF/TXT/Markdown, download originals, delete, re-index embeddings
 - AI escalations raised by the assistant for human follow-up
+
+**Testing KYC:** the KYC page lists fictitious test identities (Ravi Kumar, Meera Iyer, Arjun Mehta) with PAN, Aadhaar, passport, driving licence, voter ID, Form 16 and utility-bill PDFs, plus negative samples (wrong number, SPECIMEN, prompt injection). Regenerate them with `python scripts/generate-kyc-samples.py`. All data is invented and marked as synthetic.
 
 **Cover eligibility** (enforced by policy-service at purchase, rules owned by kyc-service):
 
@@ -243,6 +247,7 @@ scripts/             helper scripts (AI DB creation, security scans)
 | [0007](specs/adr/0007-ai-claim-assessment-human-in-the-loop.md) | AI claim assessment with a human in the loop |
 | [0008](specs/adr/0008-kyc-verification-and-cover-eligibility.md) | KYC verification and sum-insured eligibility |
 | [0009](specs/adr/0009-ai-guardrails.md) | AI guardrails: prompt validation, record access audit, response validation |
+| [0010](specs/adr/0010-ai-policy-finder.md) | AI policy finder with deterministic shortlist and validated ranking |
 
 ---
 

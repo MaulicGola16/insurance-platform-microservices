@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     policy_service_url: str = "http://policy-service:8081"
     claims_service_url: str = "http://claims-service:8003"
     payment_service_url: str = "http://payment-service:8082"
+    kyc_service_url: str = "http://kyc-service:8006"  # empty -> no eligibility hints in the policy finder
     http_timeout_seconds: float = Field(5.0, gt=0, le=60)
 
     # Azure OpenAI (Foundry). Empty endpoint → deterministic local fallback (ADR-0005).

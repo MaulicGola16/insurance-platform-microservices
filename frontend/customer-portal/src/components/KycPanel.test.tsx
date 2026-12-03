@@ -25,7 +25,8 @@ function kyc(overrides: Partial<Kyc> = {}): Kyc {
 
 beforeEach(() => {
   fetchMock.mockReset();
-  vi.stubGlobal('fetch', fetchMock);
+  // the fictitious-samples manifest is not part of these tests
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (String(url).includes('/kyc-samples/') ? Promise.resolve(new Response('', { status: 404 })) : fetchMock(url, init)));
 });
 afterEach(() => {
   vi.useRealTimers();

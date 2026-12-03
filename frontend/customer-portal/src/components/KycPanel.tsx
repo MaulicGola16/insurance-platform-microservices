@@ -1,5 +1,6 @@
 import { ChangeEvent, SubmitEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { downloadFile, uploadFile } from '../api/files';
+import { KycSamples } from './KycSamples';
 
 // Contract: kyc-service (ADR-0008). Details are pattern-checked by the server; documents are keyword / pattern
 // checked and read by the AI, then an admin decides. Customers only see the status and the admin's note.
@@ -246,6 +247,7 @@ export function KycPanel({ apiBase, token, onStatus }: Props) {
         </div>
       )}
       {kyc.status === 'NOT_STARTED' && <small>KYC is needed to file claims and for cover above ₹1,00,000.</small>}
+      {kyc.editable && <KycSamples />}
     </div>
   );
 }

@@ -19,6 +19,7 @@ from app.services import guardrail_events
 from app.services.agent import AssistantService
 from app.services.guardrail_events import GuardrailLog
 from app.services.llm import AzureOpenAIChat, ChatModel, LocalChatModel
+from app.services.recommender import Catalogue, Recommender
 from app.services.store import Store
 from app.services.tools import ToolRunner
 
@@ -91,6 +92,14 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     app.state.engine = engine
     app.state.assistant = service
     app.state.guardrails = glog
+    app.state.recommender = Recommender(
+        Catalogue(http, settings.catalog_service_url, settings.http_timeout_seconds),
+        model,
+        http,
+        settings.kyc_service_url,
+        settings.http_timeout_seconds,
+        glog,
+    )
     app.state.verifier = JwtVerifier(resolver, settings.jwt_issuer, settings.jwt_audience)
 
     app.add_middleware(CorrelationIdMiddleware)

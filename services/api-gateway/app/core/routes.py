@@ -42,7 +42,7 @@ ROUTES: tuple[Route, ...] = (
 )
 
 # Rate-limited per user (BR-8): every call here costs LLM tokens.
-AI_CHAT_PATHS = frozenset({"/api/assistant/chat", "/api/knowledge/ask"})
+AI_CHAT_PATHS = frozenset({"/api/assistant/chat", "/api/knowledge/ask", "/api/assistant/recommendations"})
 
 UPLOAD_ROUTE = re.compile(r"^/api/(claims/[^/]+/documents|knowledge/documents|kyc/me/documents)$")
 _VALID_ESCAPES = re.compile(r"%(?![0-9A-Fa-f]{2})")

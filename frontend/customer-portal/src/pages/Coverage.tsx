@@ -12,12 +12,31 @@ function productSymbol(type?: string) {
   return '◇';
 }
 
+export type ProductFilters = { type: string; search: string; maxPremium: number | null; sort: 'price-asc' | 'price-desc' | 'name' };
+export const DEFAULT_FILTERS: ProductFilters = { type: '', search: '', maxPremium: null, sort: 'price-asc' };
+export const BUDGETS = [5_000_00, 10_000_00, 20_000_00, 50_000_00]; // paise: ₹5k, ₹10k, ₹20k, ₹50k a year
+
+/** Category, free-text, budget (starting premium) and sort — pure, so it is easy to test. */
+export function filterProducts(products: Product[], f: ProductFilters): Product[] {
+  const q = f.search.trim().toLowerCase();
+  const kept = products.filter((p) => (!f.type || p.type === f.type)
+    && (!q || `${p.name} ${p.description} ${p.type}`.toLowerCase().includes(q))
+    && (f.maxPremium == null || (p.startingPremium ?? Infinity) <= f.maxPremium));
+  const price = (p: Product) => p.startingPremium ?? Number.MAX_SAFE_INTEGER;
+  return [...kept].sort((a, b) => (f.sort === 'name' ? (a.name || '').localeCompare(b.name || '')
+    : f.sort === 'price-desc' ? price(b) - price(a) : price(a) - price(b)));
+}
+
 type ProductsProps = { token: string; products: Product[]; kycStatus: KycStatus | null; onQuote: (q: Quote) => void; onError: (m: string) => void };
 
 export function Products({ token, products, kycStatus, onQuote, onError }: ProductsProps) {
   const [selected, setSelected] = useState<Product | null>(null);
   const [busy, setBusy] = useState(false);
+  const [filters, setFilters] = useState<ProductFilters>(DEFAULT_FILTERS);
   const navigate = useNavigate();
+  const shown = filterProducts(products, filters);
+  const counts = (type: string) => products.filter((p) => !type || p.type === type).length;
+  const set = (patch: Partial<ProductFilters>) => setFilters((f) => ({ ...f, ...patch }));
 
   async function openProduct(product: Product) {
     if (!product.id) return;
@@ -55,14 +74,35 @@ export function Products({ token, products, kycStatus, onQuote, onError }: Produ
 
   return (
     <section className="page">
-      <div className="page-head"><div><p className="eyebrow">Explore</p><h1>Insurance products</h1></div><span className="muted-text">{products.length} available</span></div>
+      <div className="page-head"><div><p className="eyebrow">Explore</p><h1>Insurance products</h1></div><Link to="/finder" className="primary link-btn">✦ Find my policy with AI</Link></div>
+      <div className="filter-bar" role="search" aria-label="Filter products">
+        <div className="chips" role="group" aria-label="Category">
+          {[['', 'All'], ['HEALTH', 'Health'], ['MOTOR', 'Motor'], ['LIFE', 'Life']].map(([value, text]) => (
+            <button key={value || 'all'} type="button" className={`chip${filters.type === value ? ' on' : ''}`} aria-pressed={filters.type === value} onClick={() => set({ type: value })}>{text} <small>{counts(value)}</small></button>
+          ))}
+        </div>
+        <input type="search" placeholder="Search cover, e.g. maternity, EV, senior" aria-label="Search products" value={filters.search} onChange={(e) => set({ search: e.target.value })} />
+        <select aria-label="Budget" value={filters.maxPremium ?? ''} onChange={(e) => set({ maxPremium: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">Any budget</option>
+          {BUDGETS.map((b) => <option key={b} value={b}>From under {rupees(b)}/yr</option>)}
+        </select>
+        <select aria-label="Sort" value={filters.sort} onChange={(e) => set({ sort: e.target.value as ProductFilters['sort'] })}>
+          <option value="price-asc">Price: low to high</option>
+          <option value="price-desc">Price: high to low</option>
+          <option value="name">Name</option>
+        </select>
+        {(filters.type || filters.search || filters.maxPremium != null) && <button type="button" className="link-button" onClick={() => setFilters(DEFAULT_FILTERS)}>Clear</button>}
+      </div>
+      <p className="muted-text" aria-live="polite">{shown.length} of {products.length} products</p>
+      {shown.length === 0 && <p className="empty">No products match these filters.</p>}
       <div className="product-grid">
-        {products.map((product) => (
+        {shown.map((product) => (
           <article className="product-card" key={product.id || product.code}>
             <div className={`product-art ${product.type?.toLowerCase() || ''}`}><span>{productSymbol(product.type)}</span></div>
             <p className="product-type">{product.type} insurance</p>
             <h3>{product.name}</h3>
             <p>{product.description || 'Flexible cover designed for everyday life.'}</p>
+            {product.planCount != null && <p className="plan-count">{product.planCount} plan{product.planCount === 1 ? '' : 's'}</p>}
             <div className="card-footer"><span>From <strong>{rupees(product.startingPremium)}</strong></span><button type="button" onClick={() => void openProduct(product)}>View plans <b>→</b></button></div>
           </article>
         ))}

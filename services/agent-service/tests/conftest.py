@@ -167,6 +167,15 @@ class Upstreams:
                     ]
                 },
             )
+        if path == "/kyc/me/eligibility":
+            si = int(request.url.params.get("sumInsured", "0"))
+            ok = si <= 10_000_000
+            reasons = (
+                []
+                if ok
+                else [{"code": "KYC_REQUIRED", "message": "Cover above ₹1,00,000 needs verified KYC"}]
+            )
+            return httpx.Response(200, json={"eligible": ok, "reasons": reasons})
         if path == "/catalog/products":
             return httpx.Response(
                 200,

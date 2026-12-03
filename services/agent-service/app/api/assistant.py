@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.core.security import Principal, require_user
 from app.schemas.assistant import ChatRequest, ResolveRequest, TaskStatus
 from app.services.agent import AssistantService
+from app.services.recommender import FinderRequest, Recommender
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 User = Annotated[Principal, Depends(require_user)]
@@ -21,6 +22,13 @@ def _svc(request: Request) -> AssistantService:
 async def chat(body: ChatRequest, user: User, request: Request) -> dict[str, Any]:
     conv = str(body.conversationId) if body.conversationId else None
     return await _svc(request).chat(user, body.message, conv)
+
+
+@router.post("/recommendations")
+async def recommendations(body: FinderRequest, user: User, request: Request) -> dict[str, Any]:
+    """AI policy finder (ADR-0010): ranks catalogue plans for the caller's answers. Guidance, not advice."""
+    finder: Recommender = request.app.state.recommender
+    return await finder.recommend(user, body)
 
 
 @router.get("/conversations")

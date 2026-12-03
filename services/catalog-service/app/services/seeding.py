@@ -9,15 +9,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.models.catalog import PlanRow, ProductRow
 from app.seed_data import SEED_PRODUCTS
+from app.seed_data_extra import EXTRA_PRODUCTS
 from app.services.rules import validate_plan
 
 
-async def seed_catalog(engine: AsyncEngine, now: datetime | None = None) -> int:
+async def seed_catalog(engine: AsyncEngine, now: datetime | None = None, extras: bool = True) -> int:
+    """Core demo products, plus the extra catalogue (seed_data_extra) unless `extras=False` (core tests)."""
     now = now or datetime.now(UTC)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     inserted = 0
     async with sessions.begin() as s:
-        for p in SEED_PRODUCTS:
+        for p in [*SEED_PRODUCTS, *(EXTRA_PRODUCTS if extras else [])]:
             if (await s.execute(select(ProductRow.id).where(ProductRow.code == p["code"]))).first():
                 continue
             for plan in p["plans"]:
