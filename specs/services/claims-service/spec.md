@@ -13,6 +13,9 @@ Let customers file claims against active policies, upload supporting documents a
 | Lifecycle `SUBMITTED → UNDER_REVIEW → APPROVED \| REJECTED`, `APPROVED → PAID` | FR-CLM-3 |
 | ADMIN decision with reason; approved ≤ remaining sum insured | FR-CLM-4 |
 | Track status (customer); view assigned customers' claims (agent) | FR-CLM-5 |
+| Typed documents + required-document checklist per product | FR-CLM-6 |
+| AI pre-assessment of a claim and its documents (recommendation only) | FR-CLM-7 |
+| Human review of the AI verdict: accept (applies it) or override (ADR-0007) | FR-CLM-8 |
 
 ## Business rules
 - **BR-1** Only the policy owner (`policy.customerId == sub`) can file a claim; policy must be `ACTIVE` at filing time (`POLICY_NOT_ACTIVE`).
@@ -25,6 +28,20 @@ Let customers file claims against active policies, upload supporting documents a
 - **BR-8** Stored file names are server-generated UUIDs; original name kept only as metadata (sanitised). Files are never served from a guessable path.
 - **BR-9** Visibility: CUSTOMER — own claims; AGENT — claims of customers assigned to them; ADMIN — all.
 - **BR-10** Every create and transition writes an outbox event in the same transaction: `ClaimFiled` on create, `ClaimStatusChanged` on each transition.
+- **BR-11** Documents carry a `docType` (optional on upload, default `OTHER`). Required types per product:
+  HEALTH `HOSPITAL_BILL`, `DISCHARGE_SUMMARY`, `ID_PROOF`; MOTOR `REPAIR_ESTIMATE`, `DAMAGE_PHOTO`, `DRIVING_LICENCE`,
+  `VEHICLE_RC`; LIFE `DEATH_CERTIFICATE`, `NOMINEE_ID_PROOF`. The claim view lists them with `provided` flags.
+- **BR-12** An assessment can be requested by the owner (claim `SUBMITTED`/`UNDER_REVIEW`) or an ADMIN, needs ≥ 1
+  document, and only one may be `PENDING` per claim (`ASSESSMENT_IN_PROGRESS`). Requesting it moves a `SUBMITTED` claim
+  to `UNDER_REVIEW` (review has started; this is not a decision).
+- **BR-13** The AI never changes claim status. Its output is a recommendation `APPROVE | REJECT | NEEDS_MORE_INFO` with
+  confidence 0–100, a suggested amount ≤ min(claimed, remaining cover), reasons, rule checks and document findings.
+  A failed hard rule (policy not active, incident out of period) turns an `APPROVE` into `NEEDS_MORE_INFO`.
+- **BR-14** Only ADMIN reviews, only the latest `COMPLETED` assessment, once (`ASSESSMENT_ALREADY_REVIEWED`), and not when
+  documents changed after it (`ASSESSMENT_STALE`). `ACCEPT` applies the verdict through the BR-5/BR-6 rules;
+  `OVERRIDE` requires a note and changes nothing else.
+- **BR-15** Customers see only `assessmentStatus` (`NONE | PENDING | AWAITING_REVIEW | FAILED | REVIEWED`) and the items
+  a human requested; never the AI verdict, confidence or reasons.
 
 ## API
 Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims.yaml)
@@ -37,6 +54,9 @@ Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims
 | POST | `/claims/{claimId}/documents` | owner | multipart; BR-7/8 |
 | GET | `/claims/{claimId}/documents/{documentId}` | owner, assigned AGENT, ADMIN | Streams file |
 | PATCH | `/claims/{claimId}/status` | ADMIN | BR-5/6 |
+| POST | `/claims/{claimId}/assessments` | owner, ADMIN | BR-12; 202, runs in background |
+| GET | `/claims/{claimId}/assessments/latest` | AGENT, ADMIN | full AI output |
+| POST | `/claims/{claimId}/assessments/{assessmentId}/review` | ADMIN | BR-14 |
 | GET | `/health` | public | |
 
 ## Events
@@ -59,6 +79,11 @@ Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims
 | 6th document / claim closed | 422 | `TOO_MANY_DOCUMENTS` / `CLAIM_CLOSED` |
 | Approve without amount/reason, reject without reason | 422 | `DECISION_INCOMPLETE` |
 | policy-service unavailable | 503 | `DEPENDENCY_UNAVAILABLE` |
+| Assessment requested with no documents | 422 | `NO_DOCUMENTS` |
+| Assessment already running | 409 | `ASSESSMENT_IN_PROGRESS` |
+| Review of a non-latest / unfinished assessment | 409 | `ASSESSMENT_NOT_REVIEWABLE` |
+| Assessment already reviewed / documents changed since | 409 | `ASSESSMENT_ALREADY_REVIEWED` / `ASSESSMENT_STALE` |
+| Override without a note | 422 | `DECISION_INCOMPLETE` |
 
 ## Acceptance criteria
 1. **Given** customer C with an ACTIVE policy (sum insured ₹5,00,000), **when** C files a claim for ₹50,000 with an incident date inside the period, **then** 201, status `SUBMITTED`, a `CLM-2026-xxxxxx` number, and a `claim.filed` event is published.
@@ -69,6 +94,11 @@ Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims
 6. **Given** an UNDER_REVIEW claim on a policy with ₹4,80,000 already approved, **when** ADMIN approves ₹50,000, **then** 422 `AMOUNT_EXCEEDS_COVER`.
 7. **Given** an UNDER_REVIEW claim, **when** ADMIN rejects with a reason, **then** status `REJECTED`, `decidedBy/At` set, and `claim.status_changed` published with `fromStatus=UNDER_REVIEW`, `toStatus=REJECTED`.
 8. **Given** RabbitMQ is down, **when** a claim is filed, **then** the request still succeeds and the event is published once RabbitMQ recovers (outbox).
+9. **Given** a SUBMITTED health claim with a hospital bill and discharge summary, **when** the owner requests an assessment, **then** 202 `PENDING`, the claim becomes `UNDER_REVIEW`, and the completed assessment lists `ID_PROOF` as missing.
+10. **Given** a completed `APPROVE` assessment suggesting ₹40,000, **when** ADMIN accepts it, **then** the claim is `APPROVED` for ₹40,000 with the reason, and the assessment records `reviewDecision=ACCEPTED`, `reviewedBy`, `reviewedAt`.
+11. **Given** a completed assessment, **when** ADMIN overrides it with a note, **then** the claim status is unchanged and the override is recorded.
+12. **Given** a completed assessment, **when** the customer uploads another document and ADMIN tries to accept, **then** 409 `ASSESSMENT_STALE`.
+13. **Given** any assessment, **when** the customer reads the claim, **then** the response contains `assessmentStatus` but no recommendation, confidence or reasons.
 
 ## Out of scope
 Automatic payout (v2, via `ClaimStatusChanged` → payment), fraud scoring, surveyor assignment, document virus scanning (noted as a future harness item), claim edits/withdrawal by customer, partial document deletion.

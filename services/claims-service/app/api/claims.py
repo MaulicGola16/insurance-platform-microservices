@@ -1,18 +1,21 @@
 import uuid
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import Principal, require_user
-from app.models.claim import ClaimDocumentRow, ClaimRow
+from app.models.claim import ClaimAssessmentRow, ClaimDocumentRow, ClaimRow
 from app.schemas.claim import ClaimRequest, StatusRequest
+from app.services.assessment import effective_status
+from app.services.clients import DependencyError
+from app.services.doc_types import DOC_TYPES, required_documents
 from app.services.object_store import StorageError
+from app.services.storage_keys import storage_key
 
 router = APIRouter(tags=["claims"])
 CLAIM_NOT_FOUND = "Claim not found"
@@ -30,22 +33,53 @@ def detect_content_type(data: bytes) -> str | None:
         return "image/png"
     return None
 
-def storage_key(stored: str, local_root: str) -> str:
-    """Object key for a document row. Rows written before the object store hold an absolute path."""
-    path = PurePosixPath(stored)
-    if path.is_absolute():
-        return str(path.relative_to(PurePosixPath(local_root)))  # ValueError if outside the root
-    return stored
-
 
 async def db(request: Request):
     session_factory = request.app.state.sessions
     async with session_factory() as session:
         yield session
 
+
 Db = Annotated[AsyncSession, Depends(db)]
 
-def claim_view(row: ClaimRow, documents: list[ClaimDocumentRow] | None = None):
+
+def bearer(request: Request) -> str:
+    return request.headers.get("authorization", "")[7:].strip()
+
+
+def can_view(caller: Principal, row: ClaimRow) -> bool:
+    """BR-9: CUSTOMER own claims, AGENT assigned claims, ADMIN all."""
+    if caller.role == "CUSTOMER":
+        return row.customer_id == uuid.UUID(caller.sub)
+    if caller.role == "AGENT":
+        return row.agent_id == uuid.UUID(caller.sub)
+    return caller.role == "ADMIN"
+
+
+def assessment_status(assessment: ClaimAssessmentRow | None, now: datetime) -> str:
+    """Customer-safe progress (BR-15). Never exposes the verdict."""
+    if assessment is None:
+        return "NONE"
+    status = effective_status(assessment, now)
+    if status in ("PENDING", "FAILED"):
+        return status
+    return "REVIEWED" if assessment.review_decision else "AWAITING_REVIEW"
+
+
+def requested_information(assessment: ClaimAssessmentRow | None) -> list[str]:
+    """Only what a human accepted (ACCEPTED NEEDS_MORE_INFO) reaches the customer."""
+    if assessment and assessment.review_decision == "ACCEPTED" and assessment.recommendation == "NEEDS_MORE_INFO":
+        items = list((assessment.details or {}).get("missingInformation") or [])
+        return items or ([assessment.review_note] if assessment.review_note else [])
+    return []
+
+
+def claim_view(
+    row: ClaimRow,
+    documents: list[ClaimDocumentRow] | None = None,
+    assessment: ClaimAssessmentRow | None = None,
+) -> dict[str, Any]:
+    docs = documents or []
     return {
         "id": row.id,
         "claimNumber": row.claim_number,
@@ -59,15 +93,60 @@ def claim_view(row: ClaimRow, documents: list[ClaimDocumentRow] | None = None):
         "status": row.status,
         "decisionReason": row.decision_reason,
         "documents": [{
-            "id": d.id, "fileName": d.file_name, "contentType": d.content_type,
+            "id": d.id, "fileName": d.file_name, "contentType": d.content_type, "docType": d.doc_type or "OTHER",
             "sizeBytes": d.size_bytes, "uploadedAt": d.uploaded_at,
-        } for d in (documents or [])],
+        } for d in docs],
+        "productType": row.product_type,
+        "requiredDocuments": required_documents(row.product_type, [d.doc_type for d in docs]),
+        "assessmentStatus": assessment_status(assessment, datetime.now(UTC)),
+        "requestedInformation": requested_information(assessment),
         "createdAt": row.created_at,
         "updatedAt": row.updated_at,
     }
 
+
+async def latest_assessments(session: AsyncSession, claim_ids: list[uuid.UUID]) -> dict[uuid.UUID, ClaimAssessmentRow]:
+    if not claim_ids:
+        return {}
+    rows = (
+        await session.scalars(
+            select(ClaimAssessmentRow)
+            .where(ClaimAssessmentRow.claim_id.in_(claim_ids))
+            .order_by(ClaimAssessmentRow.created_at.desc())
+        )
+    ).all()
+    latest: dict[uuid.UUID, ClaimAssessmentRow] = {}
+    for r in rows:
+        latest.setdefault(r.claim_id, r)
+    return latest
+
+
+async def documents_by_claim(session: AsyncSession, claim_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[ClaimDocumentRow]]:
+    found: dict[uuid.UUID, list[ClaimDocumentRow]] = {cid: [] for cid in claim_ids}
+    if claim_ids:
+        rows = (
+            await session.scalars(
+                select(ClaimDocumentRow)
+                .where(ClaimDocumentRow.claim_id.in_(claim_ids))
+                .order_by(ClaimDocumentRow.uploaded_at)
+            )
+        ).all()
+        for d in rows:
+            found[d.claim_id].append(d)
+    return found
+
+
+async def product_type_of(request: Request, policy_id: uuid.UUID) -> str | None:
+    """Best effort: the checklist needs the product; the claim must not fail if policy-service is down."""
+    try:
+        policy = await request.app.state.policies.get(str(policy_id))
+    except DependencyError:
+        return None
+    return policy.product_type if policy else None
+
+
 @router.post("/claims", status_code=201, responses={403: {"description": "Only customers may file claims"}})
-async def create_claim(body: ClaimRequest, caller: User, session: Db):
+async def create_claim(body: ClaimRequest, request: Request, caller: User, session: Db):
     if caller.role != "CUSTOMER":
         raise HTTPException(status_code=403, detail="Only customers can file claims")
     year = datetime.now(UTC).year
@@ -75,11 +154,13 @@ async def create_claim(body: ClaimRequest, caller: User, session: Db):
         claim_number=f"CLM-{year}-{uuid.uuid4().int % 1000000:06d}", policy_id=body.policyId,
         customer_id=uuid.UUID(caller.sub), incident_date=body.incidentDate,
         claimed_amount=body.claimedAmount, description=body.description,
+        product_type=await product_type_of(request, body.policyId),
     )
     session.add(row)
     await session.commit()
     await session.refresh(row)
     return claim_view(row)
+
 
 @router.get("/claims")
 async def list_claims(caller: User, session: Db, status: str | None = None, page: int = 0, size: int = 20):
@@ -93,22 +174,39 @@ async def list_claims(caller: User, session: Db, status: str | None = None, page
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = await session.scalar(count_stmt)
     rows = (await session.scalars(stmt.order_by(ClaimRow.created_at.desc()).offset(page * size).limit(size))).all()
-    return {"items": [claim_view(r) for r in rows], "page": page, "size": size, "total": int(total or 0)}
+    ids = [r.id for r in rows]
+    docs = await documents_by_claim(session, ids)
+    assessments = await latest_assessments(session, ids)
+    items = [claim_view(r, docs[r.id], assessments.get(r.id)) for r in rows]
+    return {"items": items, "page": page, "size": size, "total": int(total or 0)}
+
 
 @router.get("/claims/{claim_id}", responses={403: {"description": "Forbidden"}, 404: {"description": "Claim not found"}})
-async def get_claim(claim_id: uuid.UUID, caller: User, session: Db):
+async def get_claim(claim_id: uuid.UUID, request: Request, caller: User, session: Db):
     row = await session.get(ClaimRow, claim_id)
     if row is None:
         raise HTTPException(status_code=404, detail=CLAIM_NOT_FOUND)
-    if caller.role == "CUSTOMER" and row.customer_id != uuid.UUID(caller.sub):
+    if not can_view(caller, row):
         raise HTTPException(status_code=403, detail=FORBIDDEN)
-    if caller.role == "AGENT" and row.agent_id != uuid.UUID(caller.sub):
-        raise HTTPException(status_code=403, detail=FORBIDDEN)
-    docs = (await session.scalars(select(ClaimDocumentRow).where(ClaimDocumentRow.claim_id == claim_id))).all()
-    return claim_view(row, list(docs))
+    if row.product_type is None and (product := await product_type_of(request, row.policy_id)):
+        row.product_type = product  # claims filed before product types were stored
+        await session.commit()
+        await session.refresh(row)
+    docs = (await documents_by_claim(session, [claim_id]))[claim_id]
+    return claim_view(row, docs, (await latest_assessments(session, [claim_id])).get(claim_id))
 
-@router.post("/claims/{claim_id}/documents", status_code=201, responses={403: {"description": "Forbidden"}, 404: {"description": "Claim not found"}, 413: {"description": "File too large"}, 415: {"description": "Unsupported media type"}, 422: {"description": "Claim closed or document limit reached"}})
-async def upload_document(claim_id: uuid.UUID, request: Request, caller: User, session: Db, file: Annotated[UploadFile, File(...)]):
+
+@router.post("/claims/{claim_id}/documents", status_code=201, responses={400: {"description": "Unknown docType"}, 403: {"description": "Forbidden"}, 404: {"description": "Claim not found"}, 413: {"description": "File too large"}, 415: {"description": "Unsupported media type"}, 422: {"description": "Claim closed or document limit reached"}})
+async def upload_document(
+    claim_id: uuid.UUID,
+    request: Request,
+    caller: User,
+    session: Db,
+    file: Annotated[UploadFile, File(...)],
+    doc_type: Annotated[str, Form(alias="docType")] = "OTHER",
+):
+    if doc_type not in DOC_TYPES:
+        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
     row = await session.get(ClaimRow, claim_id)
     if row is None:
         raise HTTPException(status_code=404, detail=CLAIM_NOT_FOUND)
@@ -125,7 +223,7 @@ async def upload_document(claim_id: uuid.UUID, request: Request, caller: User, s
     content_type = detect_content_type(data)
     if content_type is None:
         raise HTTPException(status_code=415, detail="UNSUPPORTED_MEDIA_TYPE")
-    ext = {"application/pdf":"pdf", "image/jpeg":"jpg", "image/png":"png"}[content_type]
+    ext = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}[content_type]
     document_id = uuid.uuid4()
     key = f"claims/{claim_id}/{document_id}.{ext}"  # BR-8: server-generated name only
     try:
@@ -134,11 +232,16 @@ async def upload_document(claim_id: uuid.UUID, request: Request, caller: User, s
         raise HTTPException(status_code=503, detail="STORAGE_UNAVAILABLE") from None
     doc = ClaimDocumentRow(
         id=document_id, claim_id=claim_id, file_name=file.filename or "document",
-        content_type=content_type, size_bytes=len(data), storage_path=key,
+        content_type=content_type, size_bytes=len(data), storage_path=key, doc_type=doc_type,
+        uploaded_at=datetime.now(UTC),
     )
     session.add(doc)
     await session.commit()
-    return {"id": doc.id, "fileName": doc.file_name, "contentType": doc.content_type, "sizeBytes": doc.size_bytes, "uploadedAt": doc.uploaded_at}
+    return {
+        "id": doc.id, "fileName": doc.file_name, "contentType": doc.content_type, "docType": doc.doc_type,
+        "sizeBytes": doc.size_bytes, "uploadedAt": doc.uploaded_at,
+    }
+
 
 @router.get("/claims/{claim_id}/documents/{document_id}", responses={403: {"description": "Forbidden"}, 404: {"description": "Document not found"}})
 async def download_document(
@@ -148,7 +251,7 @@ async def download_document(
     doc = await session.get(ClaimDocumentRow, document_id)
     if row is None or doc is None or doc.claim_id != claim_id:
         raise HTTPException(status_code=404, detail="Document not found")
-    if caller.role == "CUSTOMER" and row.customer_id != uuid.UUID(caller.sub):
+    if not can_view(caller, row):
         raise HTTPException(status_code=403, detail=FORBIDDEN)
     try:
         key = storage_key(doc.storage_path, request.app.state.settings.document_storage_path)
@@ -162,6 +265,33 @@ async def download_document(
     disposition = f"attachment; filename*=utf-8''{quote(doc.file_name)}"
     return Response(data, media_type=doc.content_type, headers={"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"})
 
+
+ALLOWED = {"SUBMITTED": {"UNDER_REVIEW", "REJECTED"}, "UNDER_REVIEW": {"APPROVED", "REJECTED"}, "APPROVED": {"PAID"}}
+
+
+def apply_transition(
+    row: ClaimRow, status: str, actor: str, reason: str | None = None, approved_amount: int | None = None
+) -> None:
+    """BR-5/BR-6, shared by the manual status endpoint and an accepted AI verdict."""
+    if status not in ALLOWED.get(row.status, set()):
+        raise HTTPException(status_code=409, detail="INVALID_STATE")
+    if status in ("APPROVED", "REJECTED") and not reason:
+        raise HTTPException(status_code=422, detail="DECISION_INCOMPLETE")
+    if status == "APPROVED":
+        if approved_amount is None:
+            raise HTTPException(status_code=422, detail="DECISION_INCOMPLETE")
+        if approved_amount > row.claimed_amount:
+            raise HTTPException(status_code=422, detail="AMOUNT_EXCEEDS_COVER")
+        row.approved_amount = approved_amount
+    now = datetime.now(UTC)
+    row.status = status
+    row.decision_reason = reason
+    row.decided_by = uuid.UUID(actor)
+    row.decided_at = now
+    row.updated_at = now
+    row.version += 1
+
+
 @router.patch("/claims/{claim_id}/status", responses={403: {"description": "Admin role required"}, 404: {"description": "Claim not found"}, 409: {"description": "Invalid state transition"}, 422: {"description": "Decision incomplete or amount exceeds cover"}})
 async def update_status(claim_id: uuid.UUID, body: StatusRequest, caller: User, session: Db):
     if caller.role != "ADMIN":
@@ -169,23 +299,7 @@ async def update_status(claim_id: uuid.UUID, body: StatusRequest, caller: User, 
     row = await session.get(ClaimRow, claim_id)
     if row is None:
         raise HTTPException(status_code=404, detail=CLAIM_NOT_FOUND)
-    allowed = {"SUBMITTED": {"UNDER_REVIEW", "REJECTED"}, "UNDER_REVIEW": {"APPROVED", "REJECTED"}, "APPROVED": {"PAID"}}
-    if body.status not in allowed.get(row.status, set()):
-        raise HTTPException(status_code=409, detail="INVALID_STATE")
-    if body.status in ("APPROVED", "REJECTED") and not body.reason:
-        raise HTTPException(status_code=422, detail="DECISION_INCOMPLETE")
-    if body.status == "APPROVED":
-        if body.approvedAmount is None:
-            raise HTTPException(status_code=422, detail="DECISION_INCOMPLETE")
-        if body.approvedAmount > row.claimed_amount:
-            raise HTTPException(status_code=422, detail="AMOUNT_EXCEEDS_COVER")
-        row.approved_amount = body.approvedAmount
-    row.status = body.status
-    row.decision_reason = body.reason
-    row.decided_by = uuid.UUID(caller.sub)
-    row.decided_at = datetime.now(UTC)
-    row.updated_at = datetime.now(UTC)
-    row.version += 1
+    apply_transition(row, body.status, caller.sub, body.reason, body.approvedAmount)
     await session.commit()
     await session.refresh(row)
     return claim_view(row)

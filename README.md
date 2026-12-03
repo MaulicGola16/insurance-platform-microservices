@@ -35,7 +35,7 @@ flowchart LR
   AGT --> RAG
   POL & PAY & CLM -. events .-> MQ[(RabbitMQ)]
   MQ -.-> NOT & POL & PAY
-  RAG & AGT --> AOAI[(Azure OpenAI)]
+  RAG & AGT & CLM --> AOAI[(Azure OpenAI)]
   POL & CLM & RAG --> BLOB[(Azure Blob Storage)]
   AUTH & CAT & QUO & POL & PAY & CLM & NOT & RAG & AGT --> PG[(PostgreSQL + pgvector)]
 ```
@@ -53,7 +53,7 @@ All public traffic goes through the gateway at `http://localhost:8080/api/<servi
 | [policy-service](services/policy-service) | 8081 | Policy lifecycle, numbering, PDFs, renewals, pro-rata cancellation | `policy_db` + Blob |
 | [payment-service](services/payment-service) | 8082 | Premium payments (mock gateway), idempotency, refunds | `payment_db` |
 | [notification-service](services/notification-service) | 8002 | Email/SMS from domain events (API + worker), MailHog locally | `notification_db` |
-| [claims-service](services/claims-service) | 8003 | File claims, documents, review workflow | `claims_db` + Blob |
+| [claims-service](services/claims-service) | 8003 | File claims, documents, AI pre-assessment + human review workflow | `claims_db` + Blob |
 | [rag-service](services/rag-service) | 8004 | Knowledge base, embeddings, grounded answers with citations | `rag_db` (pgvector) + Blob |
 | [agent-service](services/agent-service) | 8005 | Tool-calling AI assistant with guardrails and human escalation | `agent_db` |
 
@@ -153,12 +153,13 @@ docker compose -f infra/docker-compose.yml --env-file .env up -d policy-service 
 **Customer portal**
 - Browse products and plans, create quotes, buy and pay for policies (mock card gateway)
 - Download the policy schedule PDF
-- File claims and attach supporting documents (PDF/JPEG/PNG, up to 10 MB, 5 per claim)
+- File claims, attach typed supporting documents against a per-product checklist (PDF/JPEG/PNG, up to 10 MB, 5 per claim), and **submit them for review**. The customer sees progress only, never the AI's verdict.
 - AI assistant that answers from your own policies and the knowledge base, with sources
 
 **Admin / agent portal**
 - Tables for catalog, policies (with PDF), payments and notifications (recipients masked)
 - Claims queue: filter by status, view documents, and move a claim through *Start review → Approve (amount + reason) / Reject (reason) → Mark paid*. Admins decide; agents see a read-only view.
+- **AI claim assessment, human in the loop** ([ADR-0007](specs/adr/0007-ai-claim-assessment-human-in-the-loop.md)): gpt-4.1-mini reads the bills, reports and photos, checks them against the policy rules and wording, and recommends *approve / reject / needs more info*. It gives a confidence score, a suggested amount, red flags and findings for each document. The AI never changes a claim. An admin **accepts** the verdict, which applies it, or **overrides** it with a note and decides manually. Verdicts go stale if documents change afterwards.
 - Knowledge base: upload PDF/TXT/Markdown, download originals, delete, re-index embeddings
 - AI escalations raised by the assistant for human follow-up
 
@@ -222,6 +223,7 @@ scripts/             helper scripts (AI DB creation, security scans)
 | [0004](specs/adr/0004-python-fastapi-postgres-everywhere.md) | Python + FastAPI + PostgreSQL everywhere |
 | [0005](specs/adr/0005-ai-services-azure-openai-pgvector.md) | AI services on Azure OpenAI + pgvector |
 | [0006](specs/adr/0006-document-storage-azure-blob.md) | Document storage on Azure Blob |
+| [0007](specs/adr/0007-ai-claim-assessment-human-in-the-loop.md) | AI claim assessment with a human in the loop |
 
 ---
 

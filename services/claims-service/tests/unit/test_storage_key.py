@@ -1,6 +1,7 @@
 import pytest
 
-from app.api.claims import detect_content_type, storage_key
+from app.api.claims import detect_content_type
+from app.services.storage_keys import storage_key
 
 
 def test_storage_key_passes_object_keys_through() -> None:

@@ -40,3 +40,12 @@ class StatusRequest(BaseModel):
     status: Literal["UNDER_REVIEW", "APPROVED", "REJECTED", "PAID"]
     approvedAmount: int | None = None
     reason: str | None = None
+
+
+class AssessmentReviewRequest(BaseModel):
+    """Human decision on an AI verdict (ADR-0007)."""
+
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["ACCEPT", "OVERRIDE"]
+    note: str | None = Field(None, max_length=1000)
+    approvedAmount: int | None = Field(None, gt=0)

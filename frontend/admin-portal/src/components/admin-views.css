@@ -55,3 +55,21 @@
 .decision-form input, .decision-form textarea { font: inherit; font-weight: 400; border: 1px solid #c8d4cd; border-radius: 6px; padding: 8px 10px; min-height: 40px; }
 .decision-form textarea { min-height: 80px; resize: vertical; }
 .admin-view button[aria-pressed="true"] { outline: 2px solid #17382f; outline-offset: 2px; }
+
+/* AI assessment panel (recommendation only; a human decides) */
+.ai-panel { margin-top: 18px; padding: 14px 16px; border: 1px solid #d7e2db; border-radius: 8px; background: #fbfdfc; display: grid; gap: 10px; }
+.ai-panel .panel-heading { margin-bottom: 0; }
+.ai-panel .subhead { margin: 0; }
+.ai-panel ul { margin: 4px 0 0; padding-left: 18px; }
+.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.verdict-pill { font-size: 13px; padding: 4px 12px; text-transform: none; }
+.checks td { padding: 6px 8px; }
+.check { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 12px; font-weight: 700; margin-right: 4px; }
+.check.ok { background: #e3eee7; color: #17382f; }
+.check.bad { background: #fbe4e0; color: #7c2d20; }
+.check.unknown { background: #f1f1ee; color: #6b6b63; }
+.flags { padding: 8px 12px; border-radius: 6px; background: #fff7e6; border: 1px solid #f0d9a8; }
+.findings { list-style: none; padding: 0 !important; display: grid; gap: 8px; }
+.findings li { padding: 8px 10px; border: 1px solid #edf1ee; border-radius: 6px; background: white; }
+.concern { color: #8a2e22; }
+.ai-panel details summary { cursor: pointer; font-weight: 600; }

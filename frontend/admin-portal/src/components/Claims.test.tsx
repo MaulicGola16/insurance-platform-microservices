@@ -28,7 +28,12 @@ function claim(overrides: Partial<Claim> = {}): Claim {
 
 beforeEach(() => {
   fetchMock.mockReset();
-  vi.stubGlobal('fetch', fetchMock);
+  // The AI panel asks for the latest assessment; these tests cover the manual flow, so there is none.
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (
+    String(url).endsWith('/assessments/latest')
+      ? Promise.resolve(json({ detail: 'ASSESSMENT_NOT_FOUND' }, 404))
+      : fetchMock(url, init)
+  ));
 });
 afterEach(() => vi.unstubAllGlobals());
 

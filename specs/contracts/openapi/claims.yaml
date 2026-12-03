@@ -79,12 +79,13 @@ paths:
               required: [file]
               properties:
                 file: { type: string, format: binary }
+                docType: { $ref: '#/components/schemas/DocType' }
       responses:
         '201': { description: Uploaded, content: { application/json: { schema: { $ref: '#/components/schemas/ClaimDocument' } } } }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { description: File too large (code FILE_TOO_LARGE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '415': { description: Unsupported type, checked by magic bytes not extension (code UNSUPPORTED_MEDIA_TYPE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: 'Unsupported type, checked by magic bytes not extension (code UNSUPPORTED_MEDIA_TYPE)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { description: 'Document limit reached or claim closed (codes TOO_MANY_DOCUMENTS, CLAIM_CLOSED)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /claims/{claimId}/documents/{documentId}:
@@ -128,6 +129,57 @@ paths:
         '409': { description: Invalid transition (code INVALID_STATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { description: 'approvedAmount or reason missing (DECISION_INCOMPLETE); approvedAmount > remaining sum insured (AMOUNT_EXCEEDS_COVER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
+  /claims/{claimId}/assessments:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+    post:
+      tags: [claims]
+      summary: Request an AI pre-assessment (owner or ADMIN). Runs in the background; the AI never changes claim status (ADR-0007).
+      responses:
+        '202': { description: Accepted (PENDING). Customers receive only id and status., content: { application/json: { schema: { $ref: '#/components/schemas/Assessment' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'An assessment is already running (ASSESSMENT_IN_PROGRESS)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'No documents (NO_DOCUMENTS) or claim closed (CLAIM_CLOSED)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /claims/{claimId}/assessments/latest:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+    get:
+      tags: [admin]
+      summary: Latest AI assessment with full reasoning (AGENT read-only, ADMIN)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Assessment' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /claims/{claimId}/assessments/{assessmentId}/review:
+    parameters:
+      - { $ref: '#/components/parameters/ClaimId' }
+      - { name: assessmentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [admin]
+      summary: Human decision on the AI verdict (ADMIN). ACCEPT applies it; OVERRIDE records a note and changes nothing else.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssessmentReview' }
+      responses:
+        '200':
+          description: Reviewed; returns the updated claim and assessment
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claim: { $ref: '#/components/schemas/Claim' }
+                  assessment: { $ref: '#/components/schemas/Assessment' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'ASSESSMENT_NOT_REVIEWABLE, ASSESSMENT_ALREADY_REVIEWED, ASSESSMENT_STALE or INVALID_STATE', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'Override without note or approval amount too high (DECISION_INCOMPLETE, AMOUNT_EXCEEDS_COVER)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
   /health:
     get:
       security: []
@@ -160,8 +212,71 @@ components:
         id: { type: string, format: uuid }
         fileName: { type: string }
         contentType: { type: string, enum: [application/pdf, image/jpeg, image/png] }
+        docType: { $ref: '#/components/schemas/DocType' }
         sizeBytes: { type: integer, maximum: 10485760 }
         uploadedAt: { type: string, format: date-time }
+    DocType:
+      type: string
+      enum: [HOSPITAL_BILL, DISCHARGE_SUMMARY, MEDICAL_REPORT, PAYMENT_RECEIPT, ID_PROOF, REPAIR_ESTIMATE, DAMAGE_PHOTO,
+             DRIVING_LICENCE, VEHICLE_RC, POLICE_REPORT, DEATH_CERTIFICATE, NOMINEE_ID_PROOF, OTHER]
+    RequiredDocument:
+      type: object
+      properties:
+        docType: { $ref: '#/components/schemas/DocType' }
+        label: { type: string }
+        provided: { type: boolean }
+    AssessmentStatus:
+      type: string
+      enum: [NONE, PENDING, AWAITING_REVIEW, FAILED, REVIEWED]
+      description: Customer-safe progress of the AI pre-assessment (BR-15)
+    RuleCheck:
+      type: object
+      properties:
+        code: { type: string, enum: [POLICY_ACTIVE, INCIDENT_IN_PERIOD, AMOUNT_WITHIN_COVER, REQUIRED_DOCUMENTS] }
+        label: { type: string }
+        passed: { type: boolean, nullable: true, description: null when it could not be checked }
+        detail: { type: string }
+    DocumentFinding:
+      type: object
+      properties:
+        documentId: { type: string }
+        detectedType: { type: string }
+        matchesDeclaredType: { type: boolean }
+        keyFacts: { type: array, items: { type: string } }
+        concerns: { type: array, items: { type: string } }
+    Assessment:
+      type: object
+      description: AI pre-assessment. Recommendation only — a human accepts or overrides it (ADR-0007).
+      properties:
+        id: { type: string, format: uuid }
+        claimId: { type: string, format: uuid }
+        status: { type: string, enum: [PENDING, COMPLETED, FAILED] }
+        recommendation: { type: string, enum: [APPROVE, REJECT, NEEDS_MORE_INFO], nullable: true }
+        confidence: { type: integer, minimum: 0, maximum: 100, nullable: true }
+        suggestedAmount: { type: integer, format: int64, nullable: true, description: paise }
+        summary: { type: string, nullable: true }
+        decisionReason: { type: string, nullable: true, description: Draft reason the officer can use }
+        reasons: { type: array, items: { type: string } }
+        ruleChecks: { type: array, items: { $ref: '#/components/schemas/RuleCheck' } }
+        documentFindings: { type: array, items: { $ref: '#/components/schemas/DocumentFinding' } }
+        missingInformation: { type: array, items: { type: string } }
+        redFlags: { type: array, items: { type: string } }
+        model: { type: string, nullable: true }
+        error: { type: string, nullable: true }
+        stale: { type: boolean, description: documents changed after this assessment }
+        reviewDecision: { type: string, enum: [ACCEPTED, OVERRIDDEN], nullable: true }
+        reviewNote: { type: string, nullable: true }
+        reviewedBy: { type: string, format: uuid, nullable: true }
+        reviewedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+    AssessmentReview:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [ACCEPT, OVERRIDE] }
+        note: { type: string, maxLength: 1000, description: 'required for OVERRIDE; for ACCEPT it replaces the AI draft reason' }
+        approvedAmount: { $ref: '#/components/schemas/Money' }
     Claim:
       type: object
       properties:
@@ -179,6 +294,10 @@ components:
         decidedBy: { type: string, format: uuid, nullable: true }
         decidedAt: { type: string, format: date-time, nullable: true }
         documents: { type: array, items: { $ref: '#/components/schemas/ClaimDocument' } }
+        productType: { type: string, enum: [HEALTH, MOTOR, LIFE], nullable: true }
+        requiredDocuments: { type: array, items: { $ref: '#/components/schemas/RequiredDocument' } }
+        assessmentStatus: { $ref: '#/components/schemas/AssessmentStatus' }
+        requestedInformation: { type: array, items: { type: string }, description: Items a human reviewer asked the customer for }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     Error:

@@ -37,9 +37,12 @@ export async function downloadFile(url: string, token: string, fallbackName: str
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
-export async function uploadFile<T>(url: string, token: string, file: File, field = 'file'): Promise<T> {
+export async function uploadFile<T>(
+  url: string, token: string, file: File, field = 'file', extra: Record<string, string> = {},
+): Promise<T> {
   const form = new FormData();
   form.append(field, file);
+  for (const [key, value] of Object.entries(extra)) form.append(key, value);
   const response = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
   if (!response.ok) throw await failure(response, 'Upload failed');
   return await response.json() as T;

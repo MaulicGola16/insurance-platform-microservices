@@ -1,15 +1,24 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { AiAssessment } from './AiAssessment';
 import { downloadFile } from './files';
 import { date, rupees, shortId, statusClass } from './Records';
 import './admin-views.css';
 
 // Contract: specs/contracts/openapi/claims.yaml. Transitions (BR-5): SUBMITTED→UNDER_REVIEW|REJECTED,
 // UNDER_REVIEW→APPROVED|REJECTED, APPROVED→PAID. ADMIN only; agents get a read-only view.
-type ClaimDocument = { id: string; fileName: string; contentType: string; sizeBytes: number; uploadedAt: string };
+type ClaimDocument = { id: string; fileName: string; contentType: string; docType?: string; sizeBytes: number; uploadedAt: string };
+type RequiredDocument = { docType: string; label: string; provided: boolean };
 export type Claim = {
   id: string; claimNumber: string; policyId: string; customerId: string; incidentDate: string; claimedAmount: number;
   approvedAmount: number | null; currency: string; description: string; status: string; decisionReason: string | null;
   documents: ClaimDocument[]; createdAt: string; updatedAt: string;
+  productType?: string | null; requiredDocuments?: RequiredDocument[]; assessmentStatus?: string;
+};
+const AI_STATUS: Record<string, { label: string; cls: string }> = {
+  PENDING: { label: 'running', cls: 'status-open' },
+  AWAITING_REVIEW: { label: 'to review', cls: 'status-open' },
+  FAILED: { label: 'failed', cls: 'status-rejected' },
+  REVIEWED: { label: 'reviewed', cls: 'status-approved' },
 };
 type Decision = 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'PAID';
 
@@ -137,7 +146,7 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
         </div>
         {loading ? <p className="muted">Loading…</p> : claims.length === 0 ? <p className="muted">No claims{filter ? ` with status ${label(filter)}` : ''}.</p> : (
           <div className="table-scroll"><table className="data-table">
-            <thead><tr><th scope="col">Claim</th><th scope="col">Policy</th><th scope="col">Incident</th><th scope="col">Claimed</th><th scope="col">Approved</th><th scope="col">Filed</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Open</span></th></tr></thead>
+            <thead><tr><th scope="col">Claim</th><th scope="col">Policy</th><th scope="col">Incident</th><th scope="col">Claimed</th><th scope="col">Approved</th><th scope="col">Filed</th><th scope="col">Status</th><th scope="col">AI check</th><th scope="col"><span className="visually-hidden">Open</span></th></tr></thead>
             <tbody>{claims.map((c) => (
               <tr key={c.id} className={selected?.id === c.id ? 'selected' : undefined}>
                 <td><b>{c.claimNumber}</b></td>
@@ -147,6 +156,7 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
                 <td>{rupees(c.approvedAmount)}</td>
                 <td>{date(c.createdAt)}</td>
                 <td><span className={`pill ${statusClass(c.status)}`}>{label(c.status)}</span></td>
+                <td>{AI_STATUS[c.assessmentStatus || ''] ? <span className={`pill ${AI_STATUS[c.assessmentStatus || ''].cls}`}>{AI_STATUS[c.assessmentStatus || ''].label}</span> : <span className="muted">—</span>}</td>
                 <td className="actions"><button type="button" className="secondary" onClick={() => void open(c.id)} aria-label={`Open ${c.claimNumber}`}>Open</button></td>
               </tr>
             ))}</tbody>
@@ -175,15 +185,29 @@ export function Claims({ apiBase, token, role, errorMessage, onChanged }: Props)
           {selected.documents.length ? (
             <ul className="doc-list">{selected.documents.map((d) => (
               <li key={d.id}>
-                <span><b>{d.fileName}</b> <small className="muted">{d.contentType} · {Math.max(1, Math.round(d.sizeBytes / 1024))} KB · {date(d.uploadedAt)}</small></span>
+                <span><b>{d.fileName}</b> <small className="muted">{label(d.docType || 'OTHER')} · {d.contentType} · {Math.max(1, Math.round(d.sizeBytes / 1024))} KB · {date(d.uploadedAt)}</small></span>
                 <button type="button" className="secondary" onClick={() => void download(d)} aria-label={`Download ${d.fileName}`}>Download</button>
               </li>
             ))}</ul>
           ) : <p className="muted">The customer has not attached any documents.</p>}
+          {selected.requiredDocuments && selected.requiredDocuments.some((d) => !d.provided) && (
+            <p className="muted">Missing required: {selected.requiredDocuments.filter((d) => !d.provided).map((d) => d.label).join(', ')}</p>
+          )}
+
+          <AiAssessment
+            apiBase={apiBase} token={token} role={role} claim={selected} errorMessage={errorMessage}
+            onClaimUpdated={(updated) => {
+              const next = updated as Claim;
+              setSelected({ ...next, documents: next.documents?.length ? next.documents : selected.documents });
+              setStatus(`${next.claimNumber} is now ${label(next.status)}.`);
+              void load();
+              onChanged();
+            }}
+          />
 
           {isAdmin ? (actions.length > 0 && (
             <>
-              <h3 className="subhead">Decision</h3>
+              <h3 className="subhead">Manual decision</h3>
               <div className="actions">
                 {actions.map((a) => (
                   <button key={a} type="button" className={a === 'REJECTED' ? 'danger' : 'primary'} disabled={busy} aria-pressed={pending === a} onClick={() => setPending(a)}>{ACTION_LABEL[a]}</button>

@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     azure_storage_container: str = "claim-documents"
     storage_timeout_seconds: float = Field(30.0, gt=0, le=300)
     max_upload_bytes: int = Field(10485760, gt=0)
+    service_http_timeout_seconds: float = Field(5.0, gt=0, le=60)
+    rag_service_url: str = "http://rag-service:8004"  # empty -> no policy wording in assessments
+    # AI claim assessment (ADR-0007). Empty endpoint -> deterministic rule-based assessor.
+    azure_openai_endpoint: str = ""
+    azure_openai_api_key: str = Field("", repr=False)
+    azure_openai_chat_deployment: str = "gpt-4.1-mini"
+    assessment_timeout_seconds: float = Field(90.0, gt=0, le=300)
+    assessment_max_tokens: int = Field(1800, ge=200, le=16000)
 
 @lru_cache
 def get_settings() -> Settings:

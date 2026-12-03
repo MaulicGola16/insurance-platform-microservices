@@ -13,10 +13,10 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api.claims import storage_key
 from app.core.config import get_settings
 from app.models.claim import ClaimDocumentRow
 from app.services.object_store import build_store, prepare
+from app.services.storage_keys import storage_key
 
 
 async def migrate() -> tuple[int, int]:

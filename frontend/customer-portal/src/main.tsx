@@ -34,12 +34,20 @@ const implementationStatus = [
   { name: 'RAG knowledge base', detail: 'Policy documents indexed in pgvector; grounded answers with sources', status: 'Live' },
 ];
 
+/** The saved access token expired or was revoked: the user has to sign in again. */
+class SessionExpired extends Error {
+  constructor() {
+    super('Your session has expired. Please sign in again.');
+  }
+}
+
 async function api<T>(path: string, token?: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers },
   });
   if (!response.ok) {
+    if (response.status === 401 && token) throw new SessionExpired();
     const body = await response.json().catch(() => ({ message: response.statusText }));
     throw new Error(body.message || body.detail || 'Request failed');
   }
@@ -107,6 +115,11 @@ function App() {
       setNotifications(notificationData.items || []);
       setClaims(claimData.items || []);
     }).catch((reason) => {
+      if (reason instanceof SessionExpired) {
+        localStorage.clear();
+        setToken('');
+        setUser(null);
+      }
       setError(reason instanceof Error ? reason.message : 'Could not load account');
     });
   }, [token]);
@@ -350,7 +363,7 @@ function App() {
                         <button type="button" className="small-button" aria-expanded={openClaim === claim.id} onClick={() => setOpenClaim(openClaim === claim.id ? null : claim.id)}>{openClaim === claim.id ? 'Hide' : 'Documents'}</button>
                       </div>
                     </div>
-                    {openClaim === claim.id && <ClaimDocuments apiBase={API} token={token} claimId={claim.id} />}
+                    {openClaim === claim.id && <ClaimDocuments apiBase={API} token={token} claimId={claim.id} onUpdated={({ id, status }) => setClaims((current) => current.map((c) => (c.id === id && c.status !== status ? { ...c, status } : c)))} />}
                   </article>
                 )) : <div className="empty-state">No claims filed.</div>}
               </div>
