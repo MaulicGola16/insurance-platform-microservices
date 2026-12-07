@@ -108,6 +108,34 @@ These come from `services/auth-service/app/seed.py` and are for local developmen
 
 ---
 
+## Docker Hub images
+
+Every service has its own Dockerfile and a published image on Docker Hub
+([hub.docker.com/u/maulic16](https://hub.docker.com/u/maulic16)), tagged `1.0.0` and `latest`:
+
+| Image | Built from |
+|---|---|
+| `maulic16/nexora-api-gateway`, `-auth-service`, `-catalog-service`, `-quote-service`, `-policy-service`, `-payment-service`, `-notification-service`, `-notification-worker`, `-claims-service`, `-rag-service`, `-agent-service`, `-kyc-service` | `services/<name>/Dockerfile` |
+| `maulic16/nexora-customer-portal`, `maulic16/nexora-admin-portal` | `frontend/<name>/Dockerfile` |
+| `maulic16/nexora-postgres:16.4-pgvector` | `infra/postgres/Dockerfile` (PostgreSQL 16.4 + pgvector) |
+
+Run the whole platform from those images, with no local build (`infra/docker-compose.hub.yml` swaps the build for the
+published image; configuration, volumes and health checks come from `infra/docker-compose.yml`):
+
+```bash
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.hub.yml --env-file .env pull
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.hub.yml --env-file .env up -d --no-build
+```
+
+Pin a release with `NEXORA_TAG=1.0.0`. The images hold no secrets: `.env` and the JWT key pair (`infra/keys`, created
+with `python -m app.keys infra/keys` in `services/auth-service`) are supplied at run time. To publish a new version:
+
+```bash
+docker compose -f infra/docker-compose.yml --env-file .env build
+docker tag insurance-platform-<service>:latest maulic16/nexora-<service>:<version>
+docker push maulic16/nexora-<service>:<version>
+```
+
 ## Azure integration
 
 All Azure settings live in the root `.env`, which is **git-ignored**. Never commit real keys, and rotate any key that has been shared.

@@ -1,0 +1,58 @@
+# Run the whole platform from the published Docker Hub images (hub.docker.com/u/maulic16) instead of building.
+# Use it ON TOP of docker-compose.yml, which keeps the configuration (env vars, volumes, ports, health checks):
+#
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.hub.yml --env-file .env pull
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.hub.yml --env-file .env up -d --no-build
+#
+# Pin a release with NEXORA_TAG (default: latest), e.g. NEXORA_TAG=1.0.0.
+# The images contain no secrets: .env values and the JWT key pair (infra/keys) are supplied at run time.
+
+x-hub: &hub
+  pull_policy: always
+
+services:
+  postgres:
+    <<: *hub
+    image: maulic16/nexora-postgres:${NEXORA_TAG:-latest}
+  api-gateway:
+    <<: *hub
+    image: maulic16/nexora-api-gateway:${NEXORA_TAG:-latest}
+  auth-service:
+    <<: *hub
+    image: maulic16/nexora-auth-service:${NEXORA_TAG:-latest}
+  catalog-service:
+    <<: *hub
+    image: maulic16/nexora-catalog-service:${NEXORA_TAG:-latest}
+  quote-service:
+    <<: *hub
+    image: maulic16/nexora-quote-service:${NEXORA_TAG:-latest}
+  policy-service:
+    <<: *hub
+    image: maulic16/nexora-policy-service:${NEXORA_TAG:-latest}
+  payment-service:
+    <<: *hub
+    image: maulic16/nexora-payment-service:${NEXORA_TAG:-latest}
+  notification-service:
+    <<: *hub
+    image: maulic16/nexora-notification-service:${NEXORA_TAG:-latest}
+  notification-worker:
+    <<: *hub
+    image: maulic16/nexora-notification-worker:${NEXORA_TAG:-latest}
+  claims-service:
+    <<: *hub
+    image: maulic16/nexora-claims-service:${NEXORA_TAG:-latest}
+  kyc-service:
+    <<: *hub
+    image: maulic16/nexora-kyc-service:${NEXORA_TAG:-latest}
+  rag-service:
+    <<: *hub
+    image: maulic16/nexora-rag-service:${NEXORA_TAG:-latest}
+  agent-service:
+    <<: *hub
+    image: maulic16/nexora-agent-service:${NEXORA_TAG:-latest}
+  customer-portal:
+    <<: *hub
+    image: maulic16/nexora-customer-portal:${NEXORA_TAG:-latest}
+  admin-portal:
+    <<: *hub
+    image: maulic16/nexora-admin-portal:${NEXORA_TAG:-latest}
