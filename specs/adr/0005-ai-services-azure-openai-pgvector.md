@@ -27,7 +27,7 @@ ADR-0004 assumed no LLM API; it must still be possible to run, test and demo eve
 4. **Vectors live in PostgreSQL** (`pgvector`, `vector(1536)`, HNSW cosine index) — still one database engine
    (ADR-0004). Each chunk records the `embedding_model` that produced it; search only compares vectors from the
    current model, and stale chunks are re-embedded by `POST /knowledge/reindex` or at startup seeding.
-   The local PostgreSQL image is `postgres:16.4-alpine` + pgvector built from source (`infra/postgres/Dockerfile`).
+   The local PostgreSQL image is `postgres:16.x-alpine` (16.16 since ADR-0012) + pgvector built from source (`infra/postgres/Dockerfile`).
 5. **The agent never mutates other services.** Its tools are read-only calls made with the *caller's own JWT*
    (so every existing RBAC/ownership rule still applies). Anything that changes state (cancel, refund, dispute,
    contact-detail change) becomes an `AgentTask` for a human (AGENT/ADMIN) to approve in the admin portal.

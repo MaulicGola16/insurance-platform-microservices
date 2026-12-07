@@ -1,4 +1,7 @@
-"""Outbound calls: SERVICE token from auth-service and authoritative policy data from policy-service (BR-1)."""
+"""Outbound calls (BR-1).
+
+SERVICE token from auth-service and authoritative policy data from policy-service.
+"""
 
 import time
 from typing import Any

@@ -40,7 +40,9 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
     kwargs: dict[str, Any] = {"clock": deps.clock} if deps.clock else {}
     notifier = Notifier(
         engine,
-        RecipientClient(http, settings.auth_service_url, settings.service_client_id, settings.service_client_secret),
+        RecipientClient(
+            http, settings.auth_service_url, settings.service_client_id, settings.service_client_secret
+        ),
         deps.email or SmtpEmailSender(settings.smtp_host, settings.smtp_port, settings.mail_from),
         deps.sms or ConsoleSmsSender(),
         max_attempts=settings.max_attempts,
@@ -59,7 +61,9 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
             if deps.engine is None:
                 await engine.dispose()
 
-    app = FastAPI(title="notification-service", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(
+        title="notification-service", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None
+    )
     app.state.settings = settings
     app.state.engine = engine
     app.state.notifier = notifier

@@ -24,7 +24,9 @@ Svc = Annotated[PaymentService, Depends(service)]
 
 
 @router.post("", status_code=201, response_model=Payment)
-async def pay(body: PaymentRequest, key: IdempotencyKey, caller: User, svc: Svc, response: Response) -> dict[str, Any]:
+async def pay(
+    body: PaymentRequest, key: IdempotencyKey, caller: User, svc: Svc, response: Response
+) -> dict[str, Any]:
     payment, replayed = await svc.pay(body, key, caller)
     if replayed:
         response.status_code = 200

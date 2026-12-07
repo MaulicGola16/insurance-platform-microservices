@@ -18,7 +18,9 @@ class NotificationRow(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     channel: Mapped[str] = mapped_column(String(5), nullable=False)
     template: Mapped[str] = mapped_column(String(40), nullable=False)
-    to: Mapped[str] = mapped_column("to_address", String(254), nullable=False)  # stored in full, masked in API
+    to: Mapped[str] = mapped_column(
+        "to_address", String(254), nullable=False
+    )  # stored in full, masked in API
     subject: Mapped[str | None] = mapped_column(Text, nullable=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False)

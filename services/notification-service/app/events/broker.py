@@ -31,7 +31,8 @@ async def declare_topology(channel: AbstractChannel) -> dict[str, AbstractQueue]
         dlq = await channel.declare_queue(f"{name}.dlq", durable=True)
         await dlq.bind(dlx, routing_key=f"{name}.dlq")
         q = await channel.declare_queue(
-            name, durable=True,
+            name,
+            durable=True,
             arguments={"x-dead-letter-exchange": DLX, "x-dead-letter-routing-key": f"{name}.dlq"},
         )
         await q.bind(events, routing_key=rk)
@@ -52,7 +53,9 @@ class Worker:
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
 
-    async def on_message(self, channel: AbstractChannel, routing_key: str, message: AbstractIncomingMessage) -> None:
+    async def on_message(
+        self, channel: AbstractChannel, routing_key: str, message: AbstractIncomingMessage
+    ) -> None:
         retries = int((message.headers or {}).get("x-retry-count", 0) or 0)
         result = await process(self.notifier, routing_key, message.body, retries, self.max_retries)
         if result.outcome == "ack":
@@ -61,10 +64,12 @@ class Worker:
         elif result.outcome == "dead":
             await message.reject(requeue=False)
         else:
-            await asyncio.sleep(min(2 ** retries, 30))
+            await asyncio.sleep(min(2**retries, 30))
             await channel.default_exchange.publish(
                 aio_pika.Message(
-                    body=message.body, content_type=message.content_type, message_id=message.message_id,
+                    body=message.body,
+                    content_type=message.content_type,
+                    message_id=message.message_id,
                     headers={**(message.headers or {}), "x-retry-count": retries + 1},
                     delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                 ),
@@ -90,6 +95,7 @@ class Worker:
             await channel.set_qos(prefetch_count=10)
             queues = await declare_topology(channel)
             for rk, q in queues.items():
+
                 async def cb(msg: AbstractIncomingMessage, rk: str = rk) -> None:
                     await self.on_message(channel, rk, msg)
 

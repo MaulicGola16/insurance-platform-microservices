@@ -1,0 +1,8 @@
+# Gitleaks config for CI (ADR-0012): default rules plus a narrow allowlist of known-public test values.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Azurite storage emulator's published development account key (public, used only in object-store unit tests)"
+regexTarget = "line"
+regexes = ['''AZURITE_KEY = "Eby8vdM02xNOcqF''']

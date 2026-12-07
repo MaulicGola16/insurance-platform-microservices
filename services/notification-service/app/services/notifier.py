@@ -60,13 +60,15 @@ class Notifier:
 
     # ---------------------------------------------------------------- templates
     async def ensure_default_templates(self) -> int:
-        """Idempotent seed of every code × channel (existing rows — including admin edits — are kept)."""
+        """Idempotent seed of every code x channel (existing rows — including admin edits — are kept)."""
         rows = []
         for code, (subject, html, sms) in DEFAULTS.items():
             rows.append({"code": code, "channel": "EMAIL", "subject": subject, "body_template": html})
             rows.append({"code": code, "channel": "SMS", "subject": None, "body_template": sms})
         now = self.clock()
-        stmt = pg_insert(TemplateRow).values([{**r, "updated_at": now} for r in rows]).on_conflict_do_nothing()
+        stmt = (
+            pg_insert(TemplateRow).values([{**r, "updated_at": now} for r in rows]).on_conflict_do_nothing()
+        )
         async with self.sessions.begin() as s:
             result = await s.execute(stmt)
             return int(result.rowcount)  # type: ignore[attr-defined]
@@ -123,13 +125,27 @@ class Notifier:
                 nid = uuid.uuid4()
                 await s.execute(
                     insert(NotificationRow).values(
-                        id=nid, user_id=uuid.UUID(customer_id), channel=channel, template=code, to=to,
-                        subject=subject, body=body_text, status="QUEUED", attempts=0,
-                        source_event_id=env.eventId, created_at=now,
+                        id=nid,
+                        user_id=uuid.UUID(customer_id),
+                        channel=channel,
+                        template=code,
+                        to=to,
+                        subject=subject,
+                        body=body_text,
+                        status="QUEUED",
+                        attempts=0,
+                        source_event_id=env.eventId,
+                        created_at=now,
                     )
                 )
                 ids.append(nid)
-        log.info("notifications_created", eventId=str(env.eventId), template=code, userId=customer_id, count=len(ids))
+        log.info(
+            "notifications_created",
+            eventId=str(env.eventId),
+            template=code,
+            userId=customer_id,
+            count=len(ids),
+        )
         return ids
 
     # ---------------------------------------------------------------- deliver (BR-4)
@@ -151,7 +167,9 @@ class Notifier:
                 return "SENT"
             except Exception as e:  # any transport error counts as a failed attempt
                 last_error = f"{type(e).__name__}: {e}"[:500]
-                log.warning("notification_attempt_failed", notificationId=str(notification_id), attempt=attempt)
+                log.warning(
+                    "notification_attempt_failed", notificationId=str(notification_id), attempt=attempt
+                )
                 if attempt < self.max_attempts:
                     await asyncio.sleep(self.backoff[min(attempt - 1, len(self.backoff) - 1)])
         await self._finish(notification_id, "FAILED", attempt, last_error)
@@ -182,7 +200,8 @@ class Notifier:
             stmt = (
                 select(NotificationRow.id)
                 .where(NotificationRow.status == "QUEUED", NotificationRow.created_at < created_before)
-                .order_by(NotificationRow.created_at).limit(limit)
+                .order_by(NotificationRow.created_at)
+                .limit(limit)
             )
             return list((await s.scalars(stmt)).all())
 

@@ -1,4 +1,7 @@
-"""Recipient lookup (BR-3): auth-service `GET /internal/users/{id}` with a cached SERVICE token, 5-min cache."""
+"""Recipient lookup (BR-3): auth-service `GET /internal/users/{id}`.
+
+Uses a cached SERVICE token; results are cached for 5 minutes.
+"""
 
 import time
 from dataclasses import dataclass
@@ -25,8 +28,14 @@ class Recipient:
 
 
 class RecipientClient:
-    def __init__(self, http: httpx.AsyncClient, base_url: str, client_id: str, client_secret: str,
-                 cache_seconds: float = 300) -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        base_url: str,
+        client_id: str,
+        client_secret: str,
+        cache_seconds: float = 300,
+    ) -> None:
         self.http = http
         self.base = base_url.rstrip("/")
         self.client_id, self.client_secret = client_id, client_secret
@@ -72,6 +81,8 @@ class RecipientClient:
         if resp.status_code != 200:
             raise RecipientUnavailable(f"lookup: HTTP {resp.status_code}")
         u = resp.json()
-        r = Recipient(user_id=user_id, email=u["email"], phone=u.get("phone"), full_name=u.get("fullName") or "")
+        r = Recipient(
+            user_id=user_id, email=u["email"], phone=u.get("phone"), full_name=u.get("fullName") or ""
+        )
         self._cache[user_id] = (time.monotonic(), r)
         return r

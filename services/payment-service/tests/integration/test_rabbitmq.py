@@ -38,8 +38,20 @@ def rabbit_url():
     port = _free_port()
     name = f"payment-test-rabbit-{uuid.uuid4().hex[:8]}"
     subprocess.run(
-        [docker, "run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{port}:5672", "rabbitmq:3.13.7-alpine"],
-        check=True, capture_output=True, timeout=300,
+        [
+            docker,
+            "run",
+            "-d",
+            "--rm",
+            "--name",
+            name,
+            "-p",
+            f"127.0.0.1:{port}:5672",
+            "rabbitmq:3.13.7-alpine",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=300,
     )
     url = f"amqp://guest:guest@127.0.0.1:{port}/"
     try:
@@ -90,11 +102,17 @@ async def test_consumer_and_relay_against_real_broker(ctx, rabbit_url):
 
         # PolicyCancelled through the broker → automatic refund
         await exchange.publish(
-            aio_pika.Message(json.dumps(cancelled(policy["id"], 50_000)).encode(), content_type="application/json"),
+            aio_pika.Message(
+                json.dumps(cancelled(policy["id"], 50_000)).encode(), content_type="application/json"
+            ),
             routing_key="policy.cancelled",
         )
         for _ in range(50):
-            view = (await ctx.client.get(f"/payments/{paid.json()['id']}", headers=ctx.auth(CUSTOMER_A, "CUSTOMER"))).json()
+            view = (
+                await ctx.client.get(
+                    f"/payments/{paid.json()['id']}", headers=ctx.auth(CUSTOMER_A, "CUSTOMER")
+                )
+            ).json()
             if view["refundedAmount"] == 50_000:
                 break
             await asyncio.sleep(0.2)

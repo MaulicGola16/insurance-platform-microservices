@@ -1,4 +1,4 @@
-"""HTTP-level tests on real PostgreSQL: acceptance criteria AC1–AC8, error table, idempotency, events."""
+"""HTTP-level tests on real PostgreSQL: acceptance criteria AC1-AC8, error table, idempotency, events."""
 
 import asyncio
 import uuid
@@ -15,7 +15,9 @@ from app.models.tables import OutboxRow, PaymentRow, RefundRow
 from app.services.gateway import GatewayResult
 from tests.conftest import ADMIN, AGENT_1, AGENT_2, CUSTOMER_A, CUSTOMER_B, PREMIUM, SERVICE_DIR, key_header
 
-SPEC = OpenAPI.from_file_path(str(SERVICE_DIR.parents[1] / "specs" / "contracts" / "openapi" / "payment.yaml"))
+SPEC = OpenAPI.from_file_path(
+    str(SERVICE_DIR.parents[1] / "specs" / "contracts" / "openapi" / "payment.yaml")
+)
 
 
 def assert_contract(resp):
@@ -31,7 +33,9 @@ def body(policy, token="tok_mock_success", method="CARD"):
 
 async def pay(ctx, policy, token="tok_mock_success", key=None, sub=CUSTOMER_A, method="CARD"):
     return await ctx.client.post(
-        "/payments", json=body(policy, token, method), headers={**ctx.auth(sub, "CUSTOMER"), **key_header(key)}
+        "/payments",
+        json=body(policy, token, method),
+        headers={**ctx.auth(sub, "CUSTOMER"), **key_header(key)},
     )
 
 
@@ -54,13 +58,22 @@ async def test_ac1_successful_payment(ctx):
     assert resp.status_code == 201
     assert_contract(resp)
     p = resp.json()
-    assert (p["status"], p["amount"], p["customerId"], p["refundedAmount"]) == ("SUCCEEDED", PREMIUM, CUSTOMER_A, 0)
+    assert (p["status"], p["amount"], p["customerId"], p["refundedAmount"]) == (
+        "SUCCEEDED",
+        PREMIUM,
+        CUSTOMER_A,
+        0,
+    )
     assert p["gatewayRef"].startswith("mock_ch_")
     events = await outbox(ctx, "PaymentSucceeded")
     assert len(events) == 1
     data = events[0][1]["data"]
     assert (data["paymentId"], data["policyId"], data["amount"], data["method"]) == (
-        p["id"], policy["id"], PREMIUM, "CARD")
+        p["id"],
+        policy["id"],
+        PREMIUM,
+        "CARD",
+    )
     assert events[0][1]["producer"] == "payment-service"
     # SERVICE token used for the internal policy call
     assert ctx.upstreams.policy_auth_headers == ["Bearer svc-token"]
@@ -96,13 +109,19 @@ async def test_ac4_declined_card_then_retry(ctx):
     failed_events = await outbox(ctx, "PaymentFailed")
     assert len(failed_events) == 1
     assert (failed_events[0][1]["data"]["attemptNumber"], failed_events[0][1]["data"]["failureReason"]) == (
-        1, "CARD_DECLINED")
+        1,
+        "CARD_DECLINED",
+    )
 
 
 async def test_unknown_token_fails_with_invalid_token(ctx):
     policy = ctx.upstreams.add()
     resp = await pay(ctx, policy, token="tok_something_else")
-    assert (resp.status_code, resp.json()["status"], resp.json()["failureReason"]) == (201, "FAILED", "INVALID_TOKEN")
+    assert (resp.status_code, resp.json()["status"], resp.json()["failureReason"]) == (
+        201,
+        "FAILED",
+        "INVALID_TOKEN",
+    )
 
 
 async def test_gateway_timeout_fails_payment(ctx):
@@ -149,7 +168,9 @@ async def test_ac8_customer_b_cannot_pay_or_see_a(ctx):
 @pytest.mark.parametrize("role,sub", [("AGENT", AGENT_1), ("ADMIN", ADMIN), ("SERVICE", "policy-service")])
 async def test_only_customers_pay(ctx, role, sub):
     policy = ctx.upstreams.add()
-    resp = await ctx.client.post("/payments", json=body(policy), headers={**ctx.auth(sub, role), **key_header()})
+    resp = await ctx.client.post(
+        "/payments", json=body(policy), headers={**ctx.auth(sub, role), **key_header()}
+    )
     assert resp.status_code == 403
 
 
@@ -196,7 +217,9 @@ async def test_auth_required(ctx):
     bad = await ctx.client.get("/payments", headers={"Authorization": "Bearer junk"})
     assert (bad.status_code, bad.json()["code"]) == (401, "UNAUTHENTICATED")
     expired = ctx.token(CUSTOMER_A, "CUSTOMER", exp=1)
-    assert (await ctx.client.get("/payments", headers={"Authorization": f"Bearer {expired}"})).status_code == 401
+    assert (
+        await ctx.client.get("/payments", headers={"Authorization": f"Bearer {expired}"})
+    ).status_code == 401
 
 
 # ---------------------------------------------------------------- concurrency (BR-3, BR-4)
@@ -318,8 +341,13 @@ def cancelled(policy_id, refund_amount, event_id=None):
         "eventVersion": 1,
         "occurredAt": datetime.now(UTC).isoformat(),
         "producer": "policy-service",
-        "data": {"policyId": policy_id, "customerId": CUSTOMER_A, "previousStatus": "ACTIVE",
-                 "reason": "CUSTOMER_REQUEST", "refundAmount": refund_amount},
+        "data": {
+            "policyId": policy_id,
+            "customerId": CUSTOMER_A,
+            "previousStatus": "ACTIVE",
+            "reason": "CUSTOMER_REQUEST",
+            "refundAmount": refund_amount,
+        },
     }
 
 
@@ -331,7 +359,9 @@ async def test_ac7_policy_cancelled_delivered_twice(ctx):
     await svc.on_policy_cancelled(event)
     await svc.on_policy_cancelled(event)
     refunds = (await ctx.client.get(f"/payments/{p['id']}/refunds", headers=ctx.auth(ADMIN, "ADMIN"))).json()
-    assert [(r["amount"], r["status"], r["initiatedBy"]) for r in refunds["items"]] == [(781_618, "PROCESSED", "SYSTEM")]
+    assert [(r["amount"], r["status"], r["initiatedBy"]) for r in refunds["items"]] == [
+        (781_618, "PROCESSED", "SYSTEM")
+    ]
     assert refunds["items"][0]["reason"] == "Policy cancelled: CUSTOMER_REQUEST"
     assert len(await outbox(ctx, "RefundProcessed")) == 1
     payment = (await ctx.client.get(f"/payments/{p['id']}", headers=ctx.auth(ADMIN, "ADMIN"))).json()

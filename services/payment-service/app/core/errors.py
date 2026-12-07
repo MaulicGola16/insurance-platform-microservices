@@ -64,7 +64,10 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation(_req: Request, exc: RequestValidationError) -> JSONResponse:
         details = [
-            {"field": ".".join(str(p) for p in e["loc"] if p not in ("body", "header")) or "(body)", "issue": e["msg"]}
+            {
+                "field": ".".join(str(p) for p in e["loc"] if p not in ("body", "header")) or "(body)",
+                "issue": e["msg"],
+            }
             for e in exc.errors()
         ]
         return JSONResponse(_body("VALIDATION_ERROR", "Request validation failed", details), status_code=400)

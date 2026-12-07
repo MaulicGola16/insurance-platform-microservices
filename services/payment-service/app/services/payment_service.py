@@ -108,7 +108,9 @@ class PaymentService:
             return self._view(p, (await self._refunded(s, [p.id])).get(p.id, 0))
 
     # ------------------------------------------------------------------ pay (BR-1..BR-7)
-    async def pay(self, req: PaymentRequest, key: uuid.UUID, caller: Principal) -> tuple[dict[str, Any], bool]:
+    async def pay(
+        self, req: PaymentRequest, key: uuid.UUID, caller: Principal
+    ) -> tuple[dict[str, Any], bool]:
         """Returns (payment, replayed). replayed=True → 200 with the stored result, no new charge."""
         if caller.role != "CUSTOMER":
             raise errors.forbidden("Only the policy owner can pay")
@@ -121,11 +123,15 @@ class PaymentService:
 
         policy = await self.policies.get_policy(str(req.policyId))
         if policy.get("customerId") != caller.sub:
-            raise errors.forbidden("Only the policy owner can pay")  # AC8: 403 for paying someone else's policy
+            raise errors.forbidden(
+                "Only the policy owner can pay"
+            )  # AC8: 403 for paying someone else's policy
         policy_id = uuid.UUID(str(policy["id"]))
         async with self.sessions() as s:
             already = await s.scalar(
-                select(func.count()).where(PaymentRow.policy_id == policy_id, PaymentRow.status == "SUCCEEDED")
+                select(func.count()).where(
+                    PaymentRow.policy_id == policy_id, PaymentRow.status == "SUCCEEDED"
+                )
             )
         if already:
             raise _conflict("ALREADY_PAID", "This policy has already been paid")
@@ -141,15 +147,21 @@ class PaymentService:
         )
         return await self._finalise_payment(payment.id, result.ok, result.ref, result.failure_reason), False
 
-    async def _replay_payment(self, customer: uuid.UUID, key: uuid.UUID, body_hash: str) -> dict[str, Any] | None:
+    async def _replay_payment(
+        self, customer: uuid.UUID, key: uuid.UUID, body_hash: str
+    ) -> dict[str, Any] | None:
         async with self.sessions() as s:
             existing = await s.scalar(
-                select(PaymentRow).where(PaymentRow.customer_id == customer, PaymentRow.idempotency_key == key)
+                select(PaymentRow).where(
+                    PaymentRow.customer_id == customer, PaymentRow.idempotency_key == key
+                )
             )
             if existing is None:
                 return None
             if existing.request_hash != body_hash:
-                raise _conflict("IDEMPOTENCY_MISMATCH", "Idempotency-Key was already used with a different request")
+                raise _conflict(
+                    "IDEMPOTENCY_MISMATCH", "Idempotency-Key was already used with a different request"
+                )
             return self._view(existing, (await self._refunded(s, [existing.id])).get(existing.id, 0))
 
     async def _insert_pending(
@@ -184,7 +196,9 @@ class PaymentService:
                 replay = await self._replay_payment(customer, key, body_hash)
                 if replay is not None:
                     return replay
-            raise _conflict("ALREADY_PAID", "A payment for this policy is already in progress or succeeded") from e
+            raise _conflict(
+                "ALREADY_PAID", "A payment for this policy is already in progress or succeeded"
+            ) from e
 
     async def _finalise_payment(
         self, payment_id: uuid.UUID, ok: bool, ref: str | None, failure: str | None
@@ -192,7 +206,8 @@ class PaymentService:
         now = self.clock()
         async with self.sessions.begin() as s:
             p = await s.get(PaymentRow, payment_id, with_for_update=True)
-            assert p is not None
+            if p is None:
+                raise RuntimeError(f"payment {payment_id} disappeared while settling")
             p.status = "SUCCEEDED" if ok else "FAILED"
             p.gateway_ref = ref
             p.failure_reason = failure
@@ -295,7 +310,9 @@ class PaymentService:
         if replay is not None:
             return replay, True
         try:
-            refund = await self._reserve_refund(payment_id, req.amount, req.reason, caller.sub, key, body_hash)
+            refund = await self._reserve_refund(
+                payment_id, req.amount, req.reason, caller.sub, key, body_hash
+            )
         except IntegrityError:
             # lost a same-key race: the winner's row now exists
             replay = await self._replay_refund(caller.sub, key, body_hash)
@@ -312,7 +329,9 @@ class PaymentService:
             if existing is None:
                 return None
             if existing.request_hash != body_hash:
-                raise _conflict("IDEMPOTENCY_MISMATCH", "Idempotency-Key was already used with a different request")
+                raise _conflict(
+                    "IDEMPOTENCY_MISMATCH", "Idempotency-Key was already used with a different request"
+                )
             return self._refund_view(existing)
 
     async def _reserve_refund(
@@ -341,7 +360,9 @@ class PaymentService:
         )
         balance = p.amount - int(reserved or 0)
         if amount > balance:
-            raise _unprocessable("REFUND_EXCEEDS_BALANCE", f"Refund exceeds the refundable balance of {balance}")
+            raise _unprocessable(
+                "REFUND_EXCEEDS_BALANCE", f"Refund exceeds the refundable balance of {balance}"
+            )
         now = self.clock()
         row = RefundRow(
             id=uuid.uuid4(),
@@ -363,13 +384,15 @@ class PaymentService:
         async with self.sessions() as s:
             r = await s.get(RefundRow, refund_id)
             p = await s.get(PaymentRow, r.payment_id) if r else None
-            assert r is not None and p is not None
+            if r is None or p is None:
+                raise RuntimeError(f"refund {refund_id} or its payment is missing")
             gateway_ref = p.gateway_ref or ""
         result = await with_timeout(self.gateway.refund(gateway_ref, r.amount), self.gateway_timeout)
         now = self.clock()
         async with self.sessions.begin() as s:
             r = await s.get(RefundRow, refund_id, with_for_update=True)
-            assert r is not None
+            if r is None:
+                raise RuntimeError(f"refund {refund_id} disappeared while settling")
             r.status = "PROCESSED" if result.ok else "FAILED"
             r.gateway_ref = result.ref
             r.updated_at = now
@@ -407,7 +430,9 @@ class PaymentService:
             if seen is not None:
                 log.info("duplicate_event_ignored", eventId=str(event_id))
                 return
-            s.add(ProcessedEventRow(event_id=event_id, event_type="PolicyCancelled", processed_at=self.clock()))
+            s.add(
+                ProcessedEventRow(event_id=event_id, event_type="PolicyCancelled", processed_at=self.clock())
+            )
             await s.flush()
             if requested <= 0:
                 return
@@ -426,7 +451,13 @@ class PaymentService:
             if amount <= 0:
                 return
             refund = await self._reserve_refund(
-                payment.id, amount, f"Policy cancelled: {data.get('reason', 'UNKNOWN')}", "SYSTEM", None, None, s
+                payment.id,
+                amount,
+                f"Policy cancelled: {data.get('reason', 'UNKNOWN')}",
+                "SYSTEM",
+                None,
+                None,
+                s,
             )
             refund_id = refund.id
         if refund_id is not None:

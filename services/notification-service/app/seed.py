@@ -35,14 +35,23 @@ async def seed(engine: AsyncEngine) -> int:
         subject, html, _ = DEFAULTS[code]
         ctx = sample_context(code)
         created = now - timedelta(days=len(DEMO) - i)
-        rows.append({
-            "id": uuid.UUID(nid), "user_id": ASHA, "channel": "EMAIL", "template": code, "to": ASHA_EMAIL,
-            "subject": rendering.render(subject, ctx, html=False), "body": rendering.render(html, ctx, html=True),
-            "status": status, "attempts": 3 if status == "FAILED" else 1,
-            "last_error": "SMTPConnectError: demo failure" if status == "FAILED" else None,
-            "source_event_id": uuid.UUID(nid), "created_at": created,
-            "sent_at": created if status == "SENT" else None,
-        })
+        rows.append(
+            {
+                "id": uuid.UUID(nid),
+                "user_id": ASHA,
+                "channel": "EMAIL",
+                "template": code,
+                "to": ASHA_EMAIL,
+                "subject": rendering.render(subject, ctx, html=False),
+                "body": rendering.render(html, ctx, html=True),
+                "status": status,
+                "attempts": 3 if status == "FAILED" else 1,
+                "last_error": "SMTPConnectError: demo failure" if status == "FAILED" else None,
+                "source_event_id": uuid.UUID(nid),
+                "created_at": created,
+                "sent_at": created if status == "SENT" else None,
+            }
+        )
     async with engine.begin() as conn:
         result = await conn.execute(pg_insert(NotificationRow).values(rows).on_conflict_do_nothing())
         return int(result.rowcount)

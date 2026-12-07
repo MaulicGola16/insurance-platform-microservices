@@ -32,7 +32,11 @@ def money(paise: Any) -> str:
 def fmt_date(value: Any) -> str:
     """DD MMM YYYY; datetimes are shown in IST."""
     if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00")) if "T" in value else date.fromisoformat(value)
+        value = (
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if "T" in value
+            else date.fromisoformat(value)
+        )
     if isinstance(value, datetime):
         value = value.astimezone(IST).date() if value.tzinfo else value.date()
     return value.strftime("%d %b %Y")

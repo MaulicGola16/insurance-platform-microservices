@@ -117,7 +117,7 @@ Every service has its own Dockerfile and a published image on Docker Hub
 |---|---|
 | `maulic16/nexora-api-gateway`, `-auth-service`, `-catalog-service`, `-quote-service`, `-policy-service`, `-payment-service`, `-notification-service`, `-notification-worker`, `-claims-service`, `-rag-service`, `-agent-service`, `-kyc-service` | `services/<name>/Dockerfile` |
 | `maulic16/nexora-customer-portal`, `maulic16/nexora-admin-portal` | `frontend/<name>/Dockerfile` |
-| `maulic16/nexora-postgres:16.4-pgvector` | `infra/postgres/Dockerfile` (PostgreSQL 16.4 + pgvector) |
+| `maulic16/nexora-postgres` (also tagged `16-pgvector`) | `infra/postgres/Dockerfile` (PostgreSQL 16 + pgvector) |
 
 Run the whole platform from those images, with no local build (`infra/docker-compose.hub.yml` swaps the build for the
 published image; configuration, volumes and health checks come from `infra/docker-compose.yml`):
@@ -128,13 +128,36 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.hub.yml --env
 ```
 
 Pin a release with `NEXORA_TAG=1.0.0`. The images hold no secrets: `.env` and the JWT key pair (`infra/keys`, created
-with `python -m app.keys infra/keys` in `services/auth-service`) are supplied at run time. To publish a new version:
+with `python -m app.keys infra/keys` in `services/auth-service`) are supplied at run time. New versions are published
+by the release workflow (see [CI/CD](#cicd)), not by hand.
+
+## CI/CD
+
+GitHub Actions, decided in [ADR-0012](specs/adr/0012-ci-cd-github-actions.md).
+
+**CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and push to `main`:
+
+| Job | What it checks |
+|---|---|
+| `py / <service>` (11) | `ruff check`, Alembic migrations + `pytest --cov=app` (70% gate) on a throwaway pgvector PostgreSQL, `pip-audit` |
+| `web / <portal>` (2) | ESLint (customer-portal), `tsc`, Vitest, `npm audit --audit-level=high` |
+| `checks` | shared guardrail modules identical, Gitleaks (full history), Semgrep (OWASP, Python, TS/JS, secrets, JWT) |
+| `image / <image>` (15) | Docker build + Trivy scan (fails on fixable HIGH/CRITICAL) |
+
+**CD** ([`.github/workflows/release.yml`](.github/workflows/release.yml)) runs when you push a version tag:
 
 ```bash
-docker compose -f infra/docker-compose.yml --env-file .env build
-docker tag insurance-platform-<service>:latest maulic16/nexora-<service>:<version>
-docker push maulic16/nexora-<service>:<version>
+git tag v1.1.0
+git push origin v1.1.0
 ```
+
+It re-runs the whole CI as a gate, pushes all 15 images to Docker Hub as `1.1.0`, `1.1` and `latest` (with SBOM and
+provenance), then creates the GitHub Release. A pre-release tag such as `v1.2.0-rc.1` is pushed under that tag only.
+
+One-time repository setup (GitHub → Settings):
+1. *Secrets and variables → Actions*: variable `DOCKERHUB_USERNAME` = your Docker Hub user, secret `DOCKERHUB_TOKEN` =
+   a Docker Hub access token with Read & Write scope (Docker Hub → Account settings → Personal access tokens).
+2. *Branches*: protect `main` and require the CI checks to pass before merging.
 
 ## Azure integration
 
@@ -232,7 +255,7 @@ ruff check .
 ```
 
 - Integration tests need a real PostgreSQL. The test fixtures start a temporary cluster with local `initdb`, or use `TEST_DATABASE_URL`.
-- rag-service needs **pgvector**, so point `TEST_DATABASE_URL` at a pgvector container, e.g. the `insurance-platform/postgres:16.4-pgvector` image.
+- rag-service needs **pgvector**, so point `TEST_DATABASE_URL` at a pgvector container, e.g. the `insurance-platform/postgres:16-pgvector` image.
 - Optional live Blob test: set `AZURITE_BLOB_ENDPOINT=http://127.0.0.1:10000/devstoreaccount1` with the Azurite emulator running.
 
 **Portals**
@@ -279,6 +302,7 @@ scripts/             helper scripts (AI DB creation, security scans)
 | [0009](specs/adr/0009-ai-guardrails.md) | AI guardrails: prompt validation, record access audit, response validation |
 | [0010](specs/adr/0010-ai-policy-finder.md) | AI policy finder with deterministic shortlist and validated ranking |
 | [0011](specs/adr/0011-underwriting-queue.md) | Underwriting queue, claim filing rules, admin users and audit |
+| [0012](specs/adr/0012-ci-cd-github-actions.md) | CI/CD with GitHub Actions and Docker Hub releases |
 
 ---
 

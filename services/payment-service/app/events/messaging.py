@@ -60,7 +60,9 @@ def add_event(
 
 
 class Publisher(Protocol):
-    async def publish(self, routing_key: str, body: bytes, message_id: str, correlation_id: str | None) -> None: ...
+    async def publish(
+        self, routing_key: str, body: bytes, message_id: str, correlation_id: str | None
+    ) -> None: ...
 
 
 async def relay_once(sessions: async_sessionmaker[AsyncSession], publisher: Publisher, now: datetime) -> int:
@@ -89,7 +91,9 @@ class AioPikaPublisher:
     def __init__(self, exchange: Any) -> None:
         self.exchange = exchange
 
-    async def publish(self, routing_key: str, body: bytes, message_id: str, correlation_id: str | None) -> None:
+    async def publish(
+        self, routing_key: str, body: bytes, message_id: str, correlation_id: str | None
+    ) -> None:
         import aio_pika
 
         message = aio_pika.Message(
@@ -137,7 +141,10 @@ class RabbitRuntime:
         queue = await channel.declare_queue(
             POLICY_CANCELLED_QUEUE,
             durable=True,
-            arguments={"x-dead-letter-exchange": DLX, "x-dead-letter-routing-key": f"{POLICY_CANCELLED_QUEUE}.dlq"},
+            arguments={
+                "x-dead-letter-exchange": DLX,
+                "x-dead-letter-routing-key": f"{POLICY_CANCELLED_QUEUE}.dlq",
+            },
         )
         await queue.bind(events, routing_key="policy.cancelled")
         dlq = await channel.declare_queue(f"{POLICY_CANCELLED_QUEUE}.dlq", durable=True)

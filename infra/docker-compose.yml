@@ -8,9 +8,9 @@ name: insurance-platform
 services:
   postgres:
     restart: unless-stopped   # comes back after reboots; retries startup races (e.g. RabbitMQ not ready)
-    # postgres:16.4-alpine + pgvector (ADR-0005); same base, so existing pg-data volumes keep working
+    # postgres:16.x-alpine + pgvector (ADR-0005); 16.x minors share the on-disk format, so pg-data volumes keep working
     build: ./postgres
-    image: insurance-platform/postgres:16.4-pgvector
+    image: insurance-platform/postgres:16-pgvector
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}

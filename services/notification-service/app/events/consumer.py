@@ -24,7 +24,9 @@ class Result:
     created: list[uuid.UUID] = field(default_factory=list)
 
 
-async def process(notifier: Notifier, routing_key: str, body: bytes, retry_count: int, max_retries: int) -> Result:
+async def process(
+    notifier: Notifier, routing_key: str, body: bytes, retry_count: int, max_retries: int
+) -> Result:
     try:
         return Result("ack", await notifier.handle(routing_key, body))
     except (InvalidEvent, RecipientNotFound) as e:

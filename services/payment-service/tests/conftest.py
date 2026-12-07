@@ -60,7 +60,17 @@ def database_url(tmp_path_factory: pytest.TempPathFactory) -> Any:
     port = _free_port()
     with open(data.parent / "pg_ctl.out", "wb") as out:
         subprocess.run(
-            [pg_ctl, "-D", str(data), "-o", f"-p {port} -h 127.0.0.1", "-l", str(data / "pg.log"), "-w", "start"],
+            [
+                pg_ctl,
+                "-D",
+                str(data),
+                "-o",
+                f"-p {port} -h 127.0.0.1",
+                "-l",
+                str(data / "pg.log"),
+                "-w",
+                "start",
+            ],
             check=True,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -115,7 +125,9 @@ class StaticResolver:
         return self.public
 
 
-def make_policy(customer: str = CUSTOMER_A, agent: str | None = AGENT_1, status: str = "PENDING_PAYMENT") -> dict:
+def make_policy(
+    customer: str = CUSTOMER_A, agent: str | None = AGENT_1, status: str = "PENDING_PAYMENT"
+) -> dict:
     return {
         "id": str(uuid.uuid4()),
         "customerId": customer,
@@ -154,7 +166,9 @@ class Upstreams:
                 raise httpx.ConnectError("policy down")
             self.policy_auth_headers.append(request.headers.get("authorization", ""))
             p = self.policies.get(path.rsplit("/", 1)[1])
-            return httpx.Response(200, json=p) if p else httpx.Response(404, json={"code": "POLICY_NOT_FOUND"})
+            return (
+                httpx.Response(200, json=p) if p else httpx.Response(404, json={"code": "POLICY_NOT_FOUND"})
+            )
         return httpx.Response(404)
 
 

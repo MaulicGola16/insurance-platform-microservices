@@ -46,7 +46,9 @@ class MockGateway:
         return GatewayResult(ok=True, ref=f"mock_rf_{uuid.uuid4()}")
 
 
-async def with_timeout(coro_result: "asyncio.Future[GatewayResult] | object", seconds: float) -> GatewayResult:
+async def with_timeout(
+    coro_result: "asyncio.Future[GatewayResult] | object", seconds: float
+) -> GatewayResult:
     """Gateway timeout → a FAILED result with GATEWAY_TIMEOUT (BR-6)."""
     try:
         return await asyncio.wait_for(coro_result, timeout=seconds)  # type: ignore[arg-type]

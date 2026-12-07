@@ -1,0 +1,225 @@
+# Continuous integration (ADR-0012).
+# Runs on every pull request and every push to main; release.yml reuses it as the gate before publishing images.
+# Mirrors the local rules: ruff + pytest (>= 70% coverage) per service, Vitest/tsc/ESLint per portal,
+# pip-audit / npm audit, Semgrep, Gitleaks, and a Trivy scan of every Docker image (harness/*.md).
+# Third-party actions are pinned to commit SHAs; Dependabot (.github/dependabot.yml) keeps them current.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "24"
+  TRIVY_IMAGE: aquasec/trivy:0.58.1
+
+jobs:
+  python:
+    name: py / ${{ matrix.service }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - auth-service
+          - catalog-service
+          - quote-service
+          - policy-service
+          - payment-service
+          - notification-service
+          - claims-service
+          - kyc-service
+          - rag-service
+          - agent-service
+    services:
+      # One throwaway PostgreSQL per job; pgvector image so rag-service can CREATE EXTENSION vector.
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres # CI-only throwaway container, never reachable from outside the runner
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/postgres
+      SERVICE_DIR: services/${{ matrix.service }}
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/${{ matrix.service }}/requirements*.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: python -m ruff check . --output-format github
+
+      - name: Migrate test database
+        if: hashFiles(format('services/{0}/alembic.ini', matrix.service)) != ''
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: python -m alembic upgrade head
+
+      - name: Test (pytest, coverage gate in pyproject.toml)
+        id: tests
+        if: hashFiles(format('services/{0}/tests/**/test_*.py', matrix.service)) != ''
+        run: python -m pytest --cov=app --cov-report=xml --cov-report=term
+
+      - name: No tests yet
+        if: steps.tests.outcome == 'skipped'
+        run: echo "::warning title=${{ matrix.service }}::no test files yet, tests and coverage skipped"
+
+      - name: Dependency audit (pip-audit)
+        run: |
+          python -m pip install pip-audit==2.10.1
+          python -m pip_audit -r requirements.txt --progress-spinner off
+
+      - name: Upload coverage report
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.service }}
+          path: ${{ env.SERVICE_DIR }}/coverage.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  frontend:
+    name: web / ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: customer-portal
+            lint: true
+          - app: admin-portal
+            lint: false # no ESLint config yet
+    defaults:
+      run:
+        working-directory: frontend/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/${{ matrix.app }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint (ESLint)
+        if: matrix.lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Test (Vitest)
+        run: npm test
+
+      - name: Dependency audit (npm audit)
+        run: npm audit --audit-level=high
+
+  checks:
+    name: shared modules + security scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Gitleaks scans the whole history
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Shared AI guardrail modules are identical (ADR-0009)
+        run: python scripts/check-shared-modules.py
+
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SAST (Semgrep, fails on ERROR findings)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:1.97.0 \
+            semgrep scan --error --severity ERROR --metrics off \
+              --config p/owasp-top-ten --config p/python --config p/typescript \
+              --config p/javascript --config p/secrets --config p/jwt
+
+  images:
+    name: image / ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # keep in sync with release.yml
+          - { image: postgres, context: infra/postgres }
+          - { image: api-gateway, context: services/api-gateway }
+          - { image: auth-service, context: services/auth-service }
+          - { image: catalog-service, context: services/catalog-service }
+          - { image: quote-service, context: services/quote-service }
+          - { image: policy-service, context: services/policy-service }
+          - { image: payment-service, context: services/payment-service }
+          - { image: notification-service, context: services/notification-service }
+          - { image: notification-worker, context: services/notification-service }
+          - { image: claims-service, context: services/claims-service }
+          - { image: kyc-service, context: services/kyc-service }
+          - { image: rag-service, context: services/rag-service }
+          - { image: agent-service, context: services/agent-service }
+          - { image: customer-portal, context: frontend/customer-portal }
+          - { image: admin-portal, context: frontend/admin-portal }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          load: true
+          push: false
+          tags: nexora-${{ matrix.image }}:ci
+          # same scope as release.yml, so the release build reuses these layers
+          cache-from: type=gha,scope=${{ matrix.context }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.context }}
+
+      - name: Vulnerability scan (Trivy, HIGH/CRITICAL with a fix)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress \
+            nexora-${{ matrix.image }}:ci

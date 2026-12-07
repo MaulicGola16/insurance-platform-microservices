@@ -40,10 +40,19 @@ def mask(to: str) -> str:
 
 def to_view(n: NotificationRow, admin: bool) -> dict[str, Any]:
     return {
-        "id": str(n.id), "userId": str(n.user_id), "channel": n.channel, "template": n.template,
-        "to": n.to if admin else mask(n.to), "subject": n.subject, "body": n.body, "status": n.status,
-        "attempts": n.attempts, "lastError": n.last_error, "sourceEventId": str(n.source_event_id),
-        "createdAt": n.created_at.isoformat(), "sentAt": n.sent_at.isoformat() if n.sent_at else None,
+        "id": str(n.id),
+        "userId": str(n.user_id),
+        "channel": n.channel,
+        "template": n.template,
+        "to": n.to if admin else mask(n.to),
+        "subject": n.subject,
+        "body": n.body,
+        "status": n.status,
+        "attempts": n.attempts,
+        "lastError": n.last_error,
+        "sourceEventId": str(n.source_event_id),
+        "createdAt": n.created_at.isoformat(),
+        "sentAt": n.sent_at.isoformat() if n.sent_at else None,
     }
 
 
@@ -71,8 +80,11 @@ async def list_notifications(
     async with svc.sessions() as s:
         total = await s.scalar(select(func.count()).select_from(NotificationRow).where(*conds))
         rows = await s.scalars(
-            select(NotificationRow).where(*conds).order_by(NotificationRow.created_at.desc(), NotificationRow.id)
-            .offset(page * size).limit(size)
+            select(NotificationRow)
+            .where(*conds)
+            .order_by(NotificationRow.created_at.desc(), NotificationRow.id)
+            .offset(page * size)
+            .limit(size)
         )
         items = [to_view(n, caller.is_admin) for n in rows]
     return {"items": items, "page": page, "size": size, "total": int(total or 0)}
@@ -87,8 +99,13 @@ class TemplateUpdate(BaseModel):
 
 
 def template_view(t: TemplateRow) -> dict[str, Any]:
-    return {"code": t.code, "channel": t.channel, "subject": t.subject, "bodyTemplate": t.body_template,
-            "updatedAt": t.updated_at.isoformat()}
+    return {
+        "code": t.code,
+        "channel": t.channel,
+        "subject": t.subject,
+        "bodyTemplate": t.body_template,
+        "updatedAt": t.updated_at.isoformat(),
+    }
 
 
 @router.get("/templates")
@@ -113,8 +130,9 @@ async def update_template(code: str, body: TemplateUpdate, _: Admin, svc: Svc) -
     async with svc.sessions.begin() as s:
         t = await s.get(TemplateRow, (code, body.channel))
         if t is None:
-            t = TemplateRow(code=code, channel=body.channel, body_template=body.bodyTemplate,
-                            updated_at=datetime.now(UTC))
+            t = TemplateRow(
+                code=code, channel=body.channel, body_template=body.bodyTemplate, updated_at=datetime.now(UTC)
+            )
             s.add(t)
         t.subject = body.subject if body.channel == "EMAIL" else None
         t.body_template = body.bodyTemplate

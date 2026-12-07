@@ -3,10 +3,14 @@ FROM python:3.14.7-slim AS build
 WORKDIR /app
 RUN python -m venv /venv
 COPY requirements.txt .
-RUN /venv/bin/pip install --no-cache-dir -r requirements.txt
+RUN /venv/bin/pip install --no-cache-dir -r requirements.txt \
+ && /venv/bin/python -m pip uninstall -y pip
 
 FROM python:3.14.7-slim
-RUN useradd --create-home --uid 10001 app \
+# OS security updates; pip removed (not needed at runtime, and its vendored certifi/urllib3 lag behind)
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall -y --root-user-action ignore pip \
+ && useradd --create-home --uid 10001 app \
  && mkdir -p /data/kyc-documents && chown app:app /data/kyc-documents
 WORKDIR /app
 ENV PATH="/venv/bin:$PATH" PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

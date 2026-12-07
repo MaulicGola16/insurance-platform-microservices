@@ -1,0 +1,10 @@
+# Keeps the SHA-pinned GitHub Actions in ci.yml / release.yml current (ADR-0012).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
