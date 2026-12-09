@@ -234,7 +234,7 @@ class LocalChatModel:
         ) or (
             _has(text, "change", "update") and _has(text, "address", "phone", "email", "nominee", "detail")
         ):
-            return [call("create_support_task", type=_task_type(text), summary=question[:500])]
+            return [call("propose_support_task", type=_task_type(text), summary=question[:500])]
         if _has(text, "claim"):
             return [call("get_claim", claimId=ids[0])] if ids else [call("list_my_claims")]
         if _has(text, "payment", "paid", "pay ", "premium due", "transaction"):
@@ -273,9 +273,13 @@ class LocalChatModel:
         err = result.get("error")
         if err == "UNAVAILABLE":
             return "That information is temporarily unavailable — please try again shortly."
+        if err == "NOT_ALLOWED":
+            return "I can't look that up here."
         if err:
             return "I couldn't find that record for your account."
-        if tool == "create_support_task":
+        if tool == "propose_support_task":
+            if result.get("discarded"):
+                return "No problem — I haven't raised a request. Is there anything else I can help with?"
             task = result.get("task", {})
             return (
                 f"I've raised a request ({task.get('type', 'OTHER')}) for our team. A human will review it "

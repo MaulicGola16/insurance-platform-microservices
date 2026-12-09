@@ -1,9 +1,9 @@
 # agent-service
 
-AI assistant (ADR-0005): understands the user's question, calls read-only platform tools **with the caller's own JWT**, answers with sources, and escalates anything that changes data or money to a human as an `AgentTask`.
+AI assistant (ADR-0005, multi-agent per ADR-0013): a LangGraph router sends each question to 1-2 specialists (`KNOWLEDGE`, `PLAN_ADVISOR`, `POLICY_SERVICING`, `CLAIMS_HELP`) that call read-only platform tools **with the caller's own JWT**, answer with sources, and — after the user confirms — escalate anything that changes data or money to a human as an `AgentTask`. Graph diagram: `docs/agent-graph.md`.
 
-- **Port:** 8005 · **Store:** PostgreSQL `agent_db` (conversation, message, agent_task, agent_audit; Alembic) · **Stack:** Python 3.14, FastAPI 0.163, SQLAlchemy 2.1 async, httpx
-- **LLM:** Azure OpenAI (Foundry) v1 API, `api-key` header, deployment from `AZURE_OPENAI_CHAT_DEPLOYMENT`. Empty `AZURE_OPENAI_ENDPOINT` → `LocalChatModel` (keyword routing, offline). Tests never call Azure.
+- **Port:** 8005 · **Store:** PostgreSQL `agent_db` (conversation, message, agent_task, agent_audit, graph_checkpoint*; Alembic) · **Stack:** Python 3.14, FastAPI 0.163, SQLAlchemy 2.1 async, httpx, LangGraph 1.3 + langchain-core / langchain-openai
+- **LLM:** Azure OpenAI (Foundry) v1 API via LangChain `ChatOpenAI`, `api-key` header, deployment from `AZURE_OPENAI_CHAT_DEPLOYMENT`. Empty `AZURE_OPENAI_ENDPOINT` → `LocalChatModel` wrapped in `ProtocolChatModel` + keyword router (offline). Tests never call Azure. LangSmith tracing is forced off.
 - Conventions: root `CLAUDE.md`. Spec: `specs/services/agent-service/{spec,plan,tasks}.md`.
 
 ## Commands
@@ -27,7 +27,7 @@ pip-audit -r requirements.txt
 | GET | `/health` | public |
 
 ## Tools (`app/services/tools.py`)
-`search_knowledge` → rag `POST /knowledge/search` · `list_plans` → catalog `GET /catalog/products` · `list_my_policies`/`get_policy` → policy · `list_my_claims`/`get_claim` → claims · `list_my_payments` → payment · `create_support_task` → local `agent_task` row (the only write).
+`search_knowledge` → rag `POST /knowledge/search` · `list_plans` → catalog `GET /catalog/products` · `list_my_policies`/`get_policy` → policy · `list_my_claims`/`get_claim` → claims · `list_my_payments` → payment · `propose_support_task` → pauses the graph (`interrupt`) and, only after `confirmAction: true`, writes a local `agent_task` row (the only write). Each specialist may only use its allow-list in `SPECIALIST_TOOLS`.
 
 ## Rules most likely to be gotten wrong
 - Tools forward the **caller's** bearer token — never a SERVICE token — so the owning service enforces RBAC + ownership.
@@ -35,5 +35,8 @@ pip-audit -r requirements.txt
 - Model-supplied ids must match `^[A-Za-z0-9-]{1,64}$` before they go into an upstream path.
 - Tool results are flattened (nested objects such as `nominee`, `documents` dropped) and capped at 4 KB.
 - PII is masked (`ai_guardrails.validate_prompt`, ADR-0009) before the message reaches the model, the DB or the audit log; UUIDs, `POL-…` and `CLM-…` numbers are preserved. Prompt-injection hits are refused without calling the model or tools and audited with `flagged=true`.
-- The final step offers no tools, so the loop always ends with a text answer (`AGENT_MAX_STEPS`).
+- The final step offers no tools, so each specialist always ends with a text answer (`AGENT_MAX_STEPS`); `GRAPH_RECURSION_LIMIT` backs it up.
+- Never put the token or principal in graph state or `configurable` (LangGraph copies `configurable` strings into checkpoint metadata). It travels in the Runtime context (`TurnContext`) only.
+- The input guard runs before the graph; only masked text enters graph state. A new message deletes the thread's checkpoints (discarding any pending action); a finished turn deletes them too.
+- No psycopg (LGPL): checkpoints use our own `SqlAlchemyCheckpointSaver`. After changing the graph, regenerate the diagram: `UPDATE_GRAPH_DOC=1 pytest tests/unit/test_graph_doc.py`.
 - Never log prompts, replies, user text or the API key.

@@ -37,6 +37,16 @@
 - [ ] T-22 Fill `services/claims-service/CLAUDE.md` (port, DB, endpoints, events, test command).
 - [ ] T-23 Add `claims_db` + `claims_user` to `infra/db-init/` and a `documents` volume in docker-compose (coordinate with infra step).
 
+## Multi-agent assessment (ADR-0013, BR-20)
+- [ ] T-24 Pin langgraph / langchain-core / langchain-openai (same versions as agent-service); pip-audit + Trivy clean.
+- [ ] T-25 Split `assessment.py`: `load_context` (existing rules + extraction) and a `single` engine that keeps today's
+      behaviour; `ASSESSMENT_ENGINE` and `ASSESSMENT_NODE_TIMEOUT_SECONDS` in config and `.env.example`.
+- [ ] T-26 `assessment_graph/`: `documents`, `coverage`, `consistency` specialists (Azure structured output; local
+      deterministic versions), parallel fan-out, `decide`, `validate`, `persist`; per-node timeout → `FAILED`.
+- [ ] T-27 Findings carry the optional `agent` field (already in `claims.yaml`); show it as a badge in the admin
+      portal's assessment panel.
+- [ ] T-28 Tests: acceptance criteria 9–17 on both engines, scripted models, no Azure calls; coverage ≥ 70%.
+
 ## Definition of Done
 - [ ] Endpoints match `claims.yaml`; events match `asyncapi.yaml`.
 - [ ] Acceptance criteria 1–8 in `spec.md` pass.

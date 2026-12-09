@@ -86,6 +86,7 @@ class AgentAuditRow(Base):
     tools: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     model: Mapped[str] = mapped_column(Text, nullable=False)
     flagged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    agents: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)  # ADR-0013
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (Index("ix_agent_audit_user_created", "user_id", "created_at"),)

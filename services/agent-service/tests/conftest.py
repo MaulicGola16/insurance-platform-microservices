@@ -257,11 +257,16 @@ def upstreams() -> Upstreams:
 async def make_ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, upstreams: Upstreams) -> Any:
     engine = create_async_engine(database_url)
     async with engine.begin() as conn:
-        await conn.execute(text("TRUNCATE conversation, message, agent_task, agent_audit, guardrail_event"))
+        await conn.execute(
+            text(
+                "TRUNCATE conversation, message, agent_task, agent_audit, guardrail_event, "
+                "graph_checkpoint, graph_checkpoint_blob, graph_checkpoint_write"
+            )
+        )
     http = httpx.AsyncClient(transport=httpx.MockTransport(upstreams.handler))
     clients: list[httpx.AsyncClient] = []
 
-    async def build(model: Any = None, **settings_overrides: Any) -> Any:
+    async def build(model: Any = None, router: Any = None, **settings_overrides: Any) -> Any:
         settings = Settings(
             database_url=database_url,
             log_level="WARNING",
@@ -273,7 +278,8 @@ async def make_ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, upstreams: Ups
             **settings_overrides,
         )
         app = create_app(
-            settings, Deps(engine=engine, http=http, model=model, key_resolver=StaticResolver(rsa_key))
+            settings,
+            Deps(engine=engine, http=http, model=model, router=router, key_resolver=StaticResolver(rsa_key)),
         )
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:8005")
         clients.append(client)

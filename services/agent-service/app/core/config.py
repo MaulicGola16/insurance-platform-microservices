@@ -1,9 +1,15 @@
 """Validated settings from environment variables. Fails fast on bad values."""
 
+import os
 from functools import lru_cache
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# BR-17 / ADR-0013 §2: LangSmith tracing would send prompts and records off the platform. Always off,
+# whatever the environment says (set on import, before any LangChain object is created).
+for _var in ("LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING"):
+    os.environ[_var] = "false"
 
 
 class Settings(BaseSettings):
@@ -35,6 +41,10 @@ class Settings(BaseSettings):
 
     agent_max_steps: int = Field(5, ge=1, le=10)
     conversation_history_turns: int = Field(10, ge=0, le=50)
+
+    # Multi-agent graph (ADR-0013)
+    graph_recursion_limit: int = Field(40, ge=10, le=200)
+    graph_checkpoint_ttl_days: int = Field(30, ge=1, le=365)
 
     @field_validator(
         "rag_service_url",

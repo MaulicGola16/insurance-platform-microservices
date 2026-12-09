@@ -6,18 +6,39 @@ const DEFAULT_API = 'http://127.0.0.1:8080/api';
 
 export type Citation = { documentId: string; title: string; excerpt: string };
 export type AgentTask = { id: string; type: string; summary: string; status: string };
+export type PendingAction = { type: string; summary: string };
 export type ChatResponse = {
   conversationId: string;
   reply: string;
   citations: Citation[];
   toolsUsed: string[];
   task?: AgentTask | null;
+  pendingAction?: PendingAction | null;
+  agents?: string[];
   blocked: boolean;
 };
 
 type ChatMessage =
   | { id: number; role: 'user'; content: string }
-  | { id: number; role: 'assistant'; content: string; citations: Citation[]; toolsUsed: string[]; task?: AgentTask | null; blocked: boolean };
+  | {
+      id: number;
+      role: 'assistant';
+      content: string;
+      citations: Citation[];
+      toolsUsed: string[];
+      task?: AgentTask | null;
+      pendingAction?: PendingAction | null;
+      agents: string[];
+      blocked: boolean;
+    };
+
+// ADR-0013: which specialist answered, shown as a small badge under the reply
+export const AGENT_LABELS: Record<string, string> = {
+  KNOWLEDGE: 'Knowledge',
+  PLAN_ADVISOR: 'Plan advisor',
+  POLICY_SERVICING: 'Policy servicing',
+  CLAIMS_HELP: 'Claims help',
+};
 
 export const STAFF_STARTERS = [
   'Summarise the claims-handling SOP',
@@ -32,7 +53,9 @@ type Props = {
   apiBase?: string;
 };
 
-async function postChat(apiBase: string, token: string, body: { conversationId?: string; message: string }): Promise<ChatResponse> {
+type ChatBody = { conversationId?: string; message: string; confirmAction?: boolean };
+
+async function postChat(apiBase: string, token: string, body: ChatBody): Promise<ChatResponse> {
   const response = await fetch(`${apiBase}/assistant/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -105,15 +128,23 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
     inputRef.current?.focus();
   }
 
-  async function send(text: string) {
+  // confirmAction answers a pending action (BR-14): true raises the request, false discards it
+  async function send(text: string, confirmAction?: boolean) {
     const message = text.trim();
     if (!message || busy) return;
     setError('');
-    setDraft('');
-    setMessages((current) => [...current, { id: nextId.current++, role: 'user', content: message }]);
+    if (confirmAction === undefined) setDraft('');
+    setMessages((current) => [
+      ...current.map((m) => (m.role === 'assistant' && m.pendingAction ? { ...m, pendingAction: null } : m)),
+      { id: nextId.current++, role: 'user', content: message },
+    ]);
     setBusy(true);
     try {
-      const result = await postChat(apiBase, token, { ...(conversationId ? { conversationId } : {}), message });
+      const result = await postChat(apiBase, token, {
+        ...(conversationId ? { conversationId } : {}),
+        message,
+        ...(confirmAction === undefined ? {} : { confirmAction }),
+      });
       setConversationId(result.conversationId);
       setMessages((current) => [...current, {
         id: nextId.current++,
@@ -122,6 +153,8 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
         citations: result.citations || [],
         toolsUsed: result.toolsUsed || [],
         task: result.task,
+        pendingAction: result.pendingAction,
+        agents: result.agents || [],
         blocked: Boolean(result.blocked),
       }]);
     } catch (reason) {
@@ -197,6 +230,21 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
                     <span>{humanise(message.task.type)} · {humanise(message.task.status)}</span>
                     <small>{message.task.summary}</small>
                   </div>
+                )}
+                {message.pendingAction && (
+                  <div className="chat-pending" role="group" aria-label="Confirm request">
+                    <strong>Raise a {humanise(message.pendingAction.type)} request?</strong>
+                    {message.pendingAction.summary && <small>{message.pendingAction.summary}</small>}
+                    <div className="chat-pending-actions">
+                      <button type="button" className="chat-confirm" onClick={() => void send('Yes, raise the request', true)} disabled={busy}>Confirm</button>
+                      <button type="button" className="chat-text-button" onClick={() => void send('No, cancel', false)} disabled={busy}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+                {message.agents.length > 0 && (
+                  <ul className="chat-agents" aria-label="Answered by">
+                    {message.agents.map((agent) => <li key={agent}>{AGENT_LABELS[agent] ?? humanise(agent)}</li>)}
+                  </ul>
                 )}
                 {message.toolsUsed.length > 0 && <small className="chat-tools">Used: {message.toolsUsed.join(', ')}</small>}
               </div>

@@ -21,7 +21,7 @@ def _svc(request: Request) -> AssistantService:
 @router.post("/chat")
 async def chat(body: ChatRequest, user: User, request: Request) -> dict[str, Any]:
     conv = str(body.conversationId) if body.conversationId else None
-    return await _svc(request).chat(user, body.message, conv)
+    return await _svc(request).chat(user, body.message, conv, body.confirmAction)
 
 
 @router.post("/recommendations")

@@ -109,7 +109,7 @@ async def test_unknown_tool(runner: ToolRunner) -> None:
 async def test_support_task_customer_cannot_choose_customer(runner: ToolRunner) -> None:
     created.clear()
     out = await runner.run(
-        "create_support_task",
+        "propose_support_task",
         {"type": "CANCEL_POLICY", "summary": "cancel", "customerId": CUSTOMER_B},
         _principal(),
         _create,
@@ -121,7 +121,7 @@ async def test_support_task_customer_cannot_choose_customer(runner: ToolRunner) 
 async def test_support_task_staff_and_bad_type(runner: ToolRunner) -> None:
     created.clear()
     await runner.run(
-        "create_support_task", {"type": "HACK", "customerId": CUSTOMER_A}, _principal("x", "AGENT"), _create
+        "propose_support_task", {"type": "HACK", "customerId": CUSTOMER_A}, _principal("x", "AGENT"), _create
     )
     assert created[0][0] == "OTHER" and created[0][2] == CUSTOMER_A
     assert created[0][1].startswith("Customer asked")

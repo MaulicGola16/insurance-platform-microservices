@@ -46,6 +46,11 @@ def chat(
     return ctx.client.post("/assistant/chat", json=body, headers=ctx.auth(sub, role, **claims))
 
 
+def confirm(ctx: Any, sub: str, conv: str, decision: bool, role: str = "CUSTOMER", **claims: Any) -> Any:
+    body = {"conversationId": conv, "message": "yes" if decision else "no", "confirmAction": decision}
+    return ctx.client.post("/assistant/chat", json=body, headers=ctx.auth(sub, role, **claims))
+
+
 async def test_health(ctx: Any) -> None:
     r = await ctx.client.get("/health")
     assert r.status_code == 200
@@ -129,23 +134,41 @@ async def test_prompt_injection_blocked_without_model_or_tools(make_ctx: Any) ->
         assert (await conn.execute(text("SELECT flagged FROM agent_audit"))).scalar_one() is True
 
 
-async def test_cancel_creates_task_for_assigned_agent(ctx: Any) -> None:
+async def test_cancel_proposes_then_confirm_creates_task(ctx: Any) -> None:
     r = await chat(ctx, CUSTOMER_A, "CUSTOMER", "Please cancel my policy", agentId=AGENT_1)
     body = r.json()
     check("ChatResponse", body)
-    assert body["toolsUsed"] == ["create_support_task"]
-    task = body["task"]
+    assert body["agents"] == ["POLICY_SERVICING"]
+    assert body["task"] is None and body["pendingAction"]["type"] == "CANCEL_POLICY"
+    assert body["toolsUsed"] == ["propose_support_task"]
+    assert "confirm" in body["reply"].lower()
+    conv = body["conversationId"]
+    async with ctx.engine.connect() as conn:
+        assert (await conn.execute(text("SELECT count(*) FROM agent_task"))).scalar_one() == 0
+
+    r2 = await confirm(ctx, CUSTOMER_A, conv, True, agentId=AGENT_1)
+    b2 = r2.json()
+    assert r2.status_code == 200, r2.text
+    check("ChatResponse", b2)
+    task = b2["task"]
     assert task["type"] == "CANCEL_POLICY" and task["status"] == "OPEN"
     assert task["customerId"] == CUSTOMER_A and task["assignedAgentId"] == AGENT_1
-    assert task["conversationId"] == body["conversationId"]
-    assert "human will review" in body["reply"]
+    assert task["conversationId"] == conv
+    assert b2["pendingAction"] is None and b2["toolsUsed"] == ["propose_support_task"]
+    assert "human will review" in b2["reply"]
     assert ctx.upstreams.calls == []  # nothing was changed in policy-service
+
+    again = await confirm(ctx, CUSTOMER_A, conv, True)
+    assert again.status_code == 409 and again.json()["code"] == "NO_PENDING_ACTION"
 
 
 async def _seed_tasks(ctx: Any) -> dict[str, str]:
-    a = (await chat(ctx, CUSTOMER_A, "CUSTOMER", "cancel my policy", agentId=AGENT_1)).json()["task"]["id"]
-    b = (await chat(ctx, CUSTOMER_B, "CUSTOMER", "I want a refund", agentId=AGENT_2)).json()["task"]["id"]
-    return {"a": a, "b": b}
+    ids = {}
+    seeds = (("a", CUSTOMER_A, AGENT_1, "cancel my policy"), ("b", CUSTOMER_B, AGENT_2, "I want a refund"))
+    for key, sub, agent, message in seeds:
+        conv = (await chat(ctx, sub, "CUSTOMER", message, agentId=agent)).json()["conversationId"]
+        ids[key] = (await confirm(ctx, sub, conv, True, agentId=agent)).json()["task"]["id"]
+    return ids
 
 
 async def test_task_listing_per_role(ctx: Any) -> None:
@@ -277,10 +300,11 @@ async def test_step_limit_forces_text_answer(make_ctx: Any) -> None:
     loop = [ModelReply(None, [ToolCall(f"c{i}", "list_my_claims", {})]) for i in range(2)]
     model = ScriptedModel([*loop, ModelReply("Summary after tools.")])
     ctx = await make_ctx(model, agent_max_steps=2)
-    body = (await chat(ctx, CUSTOMER_A, "CUSTOMER", "loop")).json()
+    body = (await chat(ctx, CUSTOMER_A, "CUSTOMER", "loop over my claims")).json()
+    assert body["agents"] == ["CLAIMS_HELP"]
     assert body["reply"] == "Summary after tools."
     assert body["toolsUsed"] == ["list_my_claims", "list_my_claims"]
-    assert model.tools_offered == [8, 8, 0]
+    assert model.tools_offered == [4, 4, 0]  # CLAIMS_HELP's four tools, then none (BR-9)
 
 
 async def test_empty_model_answer_gets_fallback(make_ctx: Any) -> None:

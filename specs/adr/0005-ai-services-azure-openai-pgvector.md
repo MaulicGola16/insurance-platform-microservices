@@ -18,7 +18,8 @@ ADR-0004 assumed no LLM API; it must still be possible to run, test and demo eve
    | agent-service | 8005 | `/api/assistant/**` | PostgreSQL `agent_db` |
 
 2. **LLM provider: Azure OpenAI via the OpenAI-compatible v1 API** (`{AZURE_OPENAI_ENDPOINT}/openai/v1/…`,
-   header `api-key`). Called with plain `httpx` (already a dependency), no vendor SDK. Model choice is
+   header `api-key`). Called with plain `httpx` (already a dependency), no vendor SDK (agent-service and
+   claims-service: LangChain's `ChatOpenAI` on the same endpoint, ADR-0013). Model choice is
    configuration only: `AZURE_OPENAI_CHAT_DEPLOYMENT` (chat + tool calling, e.g. `gpt-4.1-mini`) and
    `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` (e.g. `text-embedding-3-small`, 1536 dims).
 3. **Offline fallback.** When `AZURE_OPENAI_ENDPOINT` is empty the services use deterministic local

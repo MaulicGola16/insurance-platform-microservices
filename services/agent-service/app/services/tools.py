@@ -1,7 +1,7 @@
 """Agent tools: JSON schemas for the model + executors.
 
 Every read-only tool calls a platform service with the CALLER's own bearer token, so the owning service
-still enforces RBAC and ownership (ADR-0005 §5). `create_support_task` is the only write and it is local:
+still enforces RBAC and ownership (ADR-0005 §5). `propose_support_task` is the only write and it is local:
 it records an AgentTask for a human; the agent never cancels, refunds or changes anything itself.
 """
 
@@ -66,10 +66,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
     _fn("get_claim", "Get one claim by its id (UUID).", {"claimId": _ID}, ["claimId"]),
     _fn("list_my_payments", "List the user's premium payments and refunds.", {}, []),
     _fn(
-        "create_support_task",
+        "propose_support_task",
         "Escalate to a human. REQUIRED for anything that changes data or money: cancelling a policy, "
         "refunds, disputing a claim decision, changing personal details, or when the user asks for a "
-        "person. The task is reviewed by an agent/admin; tell the user a human will follow up.",
+        "person. The user is asked to confirm first; once confirmed an agent/admin reviews the task.",
         {
             "type": {"type": "string", "enum": list(TASK_TYPES)},
             "summary": {"type": "string", "description": "What the user wants, in one or two sentences"},
@@ -78,6 +78,15 @@ TOOL_SPECS: list[dict[str, Any]] = [
         ["type", "summary"],
     ),
 ]
+TOOLS_BY_NAME: dict[str, dict[str, Any]] = {t["function"]["name"]: t for t in TOOL_SPECS}
+
+# ADR-0013 §3: each specialist sees and may call only these tools (BR-13).
+SPECIALIST_TOOLS: dict[str, tuple[str, ...]] = {
+    "KNOWLEDGE": ("search_knowledge",),
+    "PLAN_ADVISOR": ("list_plans", "search_knowledge"),
+    "POLICY_SERVICING": ("list_my_policies", "get_policy", "list_my_payments", "propose_support_task"),
+    "CLAIMS_HELP": ("list_my_claims", "get_claim", "search_knowledge", "propose_support_task"),
+}
 
 
 @dataclass
@@ -231,7 +240,7 @@ class ToolRunner:
     async def _t_list_my_payments(self, _a: dict[str, Any], p: Principal, _c: TaskCreator) -> ToolOutcome:
         return await self._list(f"{self.s.payment_service_url}/payments", p, {"size": 20})
 
-    async def _t_create_support_task(
+    async def _t_propose_support_task(
         self, args: dict[str, Any], p: Principal, create_task: TaskCreator
     ) -> ToolOutcome:
         task_type = args.get("type") if args.get("type") in TASK_TYPES else "OTHER"

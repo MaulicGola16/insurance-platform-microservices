@@ -46,6 +46,10 @@ def invalid_state(message: str) -> AppError:
     return AppError(409, "INVALID_STATE", message)
 
 
+def no_pending_action() -> AppError:
+    return AppError(409, "NO_PENDING_ACTION", "There is no proposed request waiting for confirmation")
+
+
 def dependency_unavailable(what: str) -> AppError:
     return AppError(503, "DEPENDENCY_UNAVAILABLE", f"{what} is unavailable")
 

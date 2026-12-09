@@ -326,6 +326,7 @@ components:
               stance: { type: string, enum: [SUPPORTS, CONCERN, MISSING] }
               text: { type: string }
               sources: { type: array, items: { type: string } }
+              agent: { type: string, enum: [DOCUMENTS, COVERAGE, CONSISTENCY, DECISION], description: 'specialist that produced the finding (multi_agent engine, ADR-0013); absent for the single engine' }
         ruleChecks: { type: array, items: { $ref: '#/components/schemas/RuleCheck' } }
         documentFindings: { type: array, items: { $ref: '#/components/schemas/DocumentFinding' } }
         missingInformation: { type: array, items: { type: string } }
@@ -339,7 +340,7 @@ components:
         sources: { type: object, additionalProperties: { type: object, properties: { documentId: { type: string }, fileName: { type: string } } }, description: 'DOC-n → document' }
         wording: { type: array, items: { type: object, properties: { ref: { type: string }, title: { type: string }, excerpt: { type: string } } }, description: policy wording the AI was given ("why the AI suggests this") }
         claimant: { type: object, nullable: true, properties: { name: { type: string, nullable: true }, age: { type: integer, nullable: true }, kycVerified: { type: boolean } } }
-        history: { type: object, nullable: true, description: earlier claims of this customer — context only, never a reason to reject }
+        history: { type: object, nullable: true, description: 'earlier claims of this customer — context only, never a reason to reject' }
         model: { type: string, nullable: true }
         error: { type: string, nullable: true }
         stale: { type: boolean, description: documents changed after this assessment }

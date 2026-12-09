@@ -16,6 +16,7 @@ Let customers file claims against active policies, upload supporting documents a
 | Typed documents + required-document checklist per product | FR-CLM-6 |
 | AI pre-assessment of a claim and its documents (recommendation only) | FR-CLM-7 |
 | Human review of the AI verdict: accept (applies it) or override (ADR-0007) | FR-CLM-8 |
+| Multi-agent assessment: document, coverage and consistency specialists in parallel, then a decision step (ADR-0013) | FR-CLM-9 |
 
 ## Business rules
 - **BR-1** Only the policy owner (`policy.customerId == sub`) can file a claim; policy must be `ACTIVE` at filing time (`POLICY_NOT_ACTIVE`).
@@ -54,6 +55,16 @@ Let customers file claims against active policies, upload supporting documents a
 - **BR-19** Timeline: filing, document uploads, review start, every status change (with its reason) and accepted
   information requests are recorded in the same transaction. Assigned AGENT / ADMIN add notes, customer-visible by
   default or internal. Customers see only customer-visible entries of their own claims.
+- **BR-20** Multi-agent assessment (ADR-0013 §6), selected by `ASSESSMENT_ENGINE=multi_agent` (`single` keeps the
+  one-call assessor). Graph: `load_context → [documents ∥ coverage ∥ consistency] → decide → validate → persist`.
+  - Each specialist returns findings in the BR-18 shape, citing only sources it was given; each finding carries the
+    specialist that produced it in `agent` (`DOCUMENTS | COVERAGE | CONSISTENCY | DECISION`).
+  - `consistency` may only raise `CONCERN` findings and red flags; it never recommends a verdict, and BR-18's
+    history rule still applies.
+  - `decide` produces the same assessment schema as today; `validate` applies BR-13, BR-17 and BR-18 unchanged.
+  - Any specialist failing or exceeding `ASSESSMENT_NODE_TIMEOUT_SECONDS` → the assessment is `FAILED` (re-runnable,
+    BR-12); partial results are never stored as a verdict.
+  - API, statuses, customer visibility (BR-15) and the human review (BR-14) do not change.
 - **BR-15** Customers see only `assessmentStatus` (`NONE | PENDING | AWAITING_REVIEW | FAILED | REVIEWED`) and the items
   a human requested; never the AI verdict, confidence or reasons.
 
@@ -117,6 +128,14 @@ Contract: [`specs/contracts/openapi/claims.yaml`](../../contracts/openapi/claims
 11. **Given** a completed assessment, **when** ADMIN overrides it with a note, **then** the claim status is unchanged and the override is recorded.
 12. **Given** a completed assessment, **when** the customer uploads another document and ADMIN tries to accept, **then** 409 `ASSESSMENT_STALE`.
 13. **Given** any assessment, **when** the customer reads the claim, **then** the response contains `assessmentStatus` but no recommendation, confidence or reasons.
+14. **Given** `ASSESSMENT_ENGINE=multi_agent` and a motor claim missing `VEHICLE_RC`, **when** the assessment completes,
+    **then** a `MISSING` finding from `DOCUMENTS` cites the checklist, and the verdict is not `APPROVE`.
+15. **Given** a bill dated after the discharge summary's discharge date, **when** the assessment completes, **then**
+    `CONSISTENCY` reports a `CONCERN` citing both documents, and the recommendation comes only from `decide`.
+16. **Given** the coverage specialist times out, **when** the assessment runs, **then** its status is `FAILED` and no
+    recommendation is stored.
+17. **Given** the same claim, **when** assessed with `single` and with `multi_agent` (local fallback), **then** both
+    responses validate against the same `claims.yaml` assessment schema.
 
 ## Out of scope
 Automatic payout (v2, via `ClaimStatusChanged` → payment), fraud scoring, surveyor assignment, document virus scanning (noted as a future harness item), claim edits/withdrawal by customer, partial document deletion.

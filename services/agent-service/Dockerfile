@@ -13,7 +13,9 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
  && python -m pip uninstall -y --root-user-action ignore pip \
  && useradd --create-home --uid 10001 app
 WORKDIR /app
-ENV PATH="/venv/bin:$PATH" PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PATH="/venv/bin:$PATH" PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false
+# ^ ADR-0013 §2: LangSmith tracing stays off (config.py enforces it too)
 COPY --from=build /venv /venv
 COPY --chown=app:app alembic.ini ./
 COPY --chown=app:app alembic ./alembic

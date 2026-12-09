@@ -60,6 +60,24 @@ Migrations: Alembic, one revision per change; `alembic upgrade head` on containe
 | RabbitMQ | outbox relay → `insurance.events` | `claim.filed`, `claim.status_changed` |
 | Local volume | `/data/claim-documents` (own docker volume `claims-docs`) | Document storage |
 
+## Multi-agent assessment (ADR-0013, BR-20)
+`app/services/assessment_graph/` (LangGraph; langchain-openai `ChatOpenAI` on the Azure v1 endpoint, image inputs as
+LangChain content blocks):
+```
+state.py        AssessmentState: context (rule checks, policy, doc texts/images, wording chunks, history),
+                findings_by_agent, red_flags, verdict, errors
+context.py      load_context — today's deterministic rule checks and extraction, moved out of assessment.py
+specialists.py  documents / coverage / consistency: each a structured-output call with its own JSON schema and
+                prompt; local deterministic versions for the offline fallback
+decide.py       merges findings → the existing v2 assessment schema (strict); local version = today's rule-based assessor
+build.py        StateGraph: load_context → (documents, coverage, consistency in parallel) → decide → validate → persist
+```
+- No checkpointer: one assessment runs start to finish inside the existing background task; a restart leaves it
+  `PENDING` and the 10-minute rule (ADR-0007 §7) makes it `FAILED`.
+- `validate` reuses the current BR-13/17/18 code path, so both engines share one validator.
+- Each node runs under `asyncio.timeout(ASSESSMENT_NODE_TIMEOUT_SECONDS)`; any exception → `FAILED`.
+- Untrusted text goes to every specialist through `scan_untrusted` (ADR-0009), fenced as data.
+
 ## Configuration
 | Env var | Dummy example | Purpose |
 |---|---|---|

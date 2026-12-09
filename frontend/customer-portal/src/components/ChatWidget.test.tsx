@@ -89,21 +89,59 @@ describe('ChatWidget', () => {
     expect(screen.getByLabelText('Message the assistant')).toHaveValue('line one\nline two');
   });
 
-  it('shows an escalation callout when the agent creates a task', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(reply({
-      reply: 'I have asked our team to review your cancellation.',
-      citations: [],
-      toolsUsed: ['list_my_policies', 'create_support_task'],
-      task: { id: 't1', type: 'CANCEL_POLICY', summary: 'Customer wants to cancel POL-HEALTH-2026-000001', status: 'OPEN' },
-    })));
+  it('asks before raising a request and sends confirmAction on Confirm', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(reply({
+        reply: 'I can raise a cancel policy request for our team. Shall I go ahead?',
+        citations: [],
+        toolsUsed: ['propose_support_task'],
+        agents: ['POLICY_SERVICING'],
+        pendingAction: { type: 'CANCEL_POLICY', summary: 'Customer wants to cancel POL-HEALTH-2026-000001' },
+      })))
+      .mockResolvedValueOnce(jsonResponse(reply({
+        reply: "I've raised a request. A human will review it.",
+        citations: [],
+        toolsUsed: ['propose_support_task'],
+        agents: ['POLICY_SERVICING'],
+        task: { id: 't1', type: 'CANCEL_POLICY', summary: 'Customer wants to cancel POL-HEALTH-2026-000001', status: 'OPEN' },
+      })));
     const user = renderWidget();
     await user.click(screen.getByRole('button', { name: 'Open assistant' }));
     await user.type(screen.getByLabelText('Message the assistant'), 'I want to cancel my policy{Enter}');
 
+    const pending = await screen.findByRole('group', { name: 'Confirm request' });
+    expect(pending).toHaveTextContent('Raise a cancel policy request?');
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Answered by' })).toHaveTextContent('Policy servicing');
+
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent('Sent to our team for review');
     expect(note).toHaveTextContent('cancel policy · open');
-    expect(screen.getByText('Used: list_my_policies, create_support_task')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Confirm request' })).not.toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      conversationId: CONVERSATION,
+      message: 'Yes, raise the request',
+      confirmAction: true,
+    });
+  });
+
+  it('sends confirmAction false on Cancel and raises nothing', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(reply({
+        reply: 'Shall I go ahead?', citations: [], toolsUsed: ['propose_support_task'],
+        pendingAction: { type: 'REFUND_REQUEST', summary: '' },
+      })))
+      .mockResolvedValueOnce(jsonResponse(reply({ reply: "No problem — I haven't raised a request.", citations: [], toolsUsed: [] })));
+    const user = renderWidget();
+    await user.click(screen.getByRole('button', { name: 'Open assistant' }));
+    await user.type(screen.getByLabelText('Message the assistant'), 'I want a refund{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+    expect(await screen.findByText("No problem — I haven't raised a request.")).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ confirmAction: false });
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument();
   });
 
   it('marks blocked replies', async () => {
