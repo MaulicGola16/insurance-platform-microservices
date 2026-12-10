@@ -11,6 +11,8 @@ RUN npm run build
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 # Alpine security updates (needs root for this step only; USER 101 below)
 USER root
+# changes daily in CI (OS_UPDATES=<date>) so the OS-update layer below is never a stale cached copy
+ARG OS_UPDATES=local
 RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html

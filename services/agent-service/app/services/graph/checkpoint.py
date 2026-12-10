@@ -41,15 +41,19 @@ _UPSERT_BLOB = text(
        VALUES (:thread_id, :ns, :channel, :version, :type, :blob)
        ON CONFLICT (thread_id, checkpoint_ns, channel, version) DO NOTHING"""
 )
-_INSERT_WRITE = """INSERT INTO graph_checkpoint_write
+_WRITE_KEEP = text(
+    """INSERT INTO graph_checkpoint_write
        (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, task_path, channel, type, value)
        VALUES (:thread_id, :ns, :id, :task_id, :idx, :task_path, :channel, :type, :value)
-       ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id, task_id, idx) """
-_WRITE_KEEP = text(_INSERT_WRITE + "DO NOTHING")
+       ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id, task_id, idx) DO NOTHING"""
+)
 _WRITE_REPLACE = text(
-    _INSERT_WRITE
-    + "DO UPDATE SET task_path = EXCLUDED.task_path, channel = EXCLUDED.channel, "
-    + "type = EXCLUDED.type, value = EXCLUDED.value"
+    """INSERT INTO graph_checkpoint_write
+       (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, task_path, channel, type, value)
+       VALUES (:thread_id, :ns, :id, :task_id, :idx, :task_path, :channel, :type, :value)
+       ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id, task_id, idx) DO UPDATE SET
+       task_path = EXCLUDED.task_path, channel = EXCLUDED.channel,
+       type = EXCLUDED.type, value = EXCLUDED.value"""
 )
 
 

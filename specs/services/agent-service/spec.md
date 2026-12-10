@@ -40,6 +40,8 @@ A conversational assistant for customers and staff, built as a LangGraph supervi
   no task exists yet. The next request on that conversation with `confirmAction: true` creates the task (BR-4
   assignment rules) and returns it in `task`; `false` discards it. Any other message discards the pending action
   and is handled as a new turn. `confirmAction` with nothing pending → 409 `NO_PENDING_ACTION`.
+  At most one proposal per turn: once the user has confirmed or declined, the rest of that turn cannot propose
+  again (the tool is no longer offered and a call to it is refused), so a decline always sticks.
 - **BR-15** Graph state is checkpointed with `thread_id = conversationId`; only the conversation owner can resume
   it (BR-2 applies first). Checkpoints older than `GRAPH_CHECKPOINT_TTL_DAYS` are deleted; an expired pending
   action counts as discarded.

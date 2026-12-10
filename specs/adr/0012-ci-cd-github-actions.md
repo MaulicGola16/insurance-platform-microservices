@@ -37,6 +37,9 @@ change that broke a service, or an image with known vulnerabilities, from reachi
    their runtime pins now match rag-service (FastAPI 0.163.1 / Starlette 1.10.0, PyJWT 2.15.1, pydantic 2.14.3,
    pydantic-settings 2.16.3, python-multipart 0.0.34, uvicorn 0.54.0, alembic 1.20.1, asyncpg 0.32.0, structlog
    26.1.0), which clears the pip-audit and Trivy findings; both suites pass unchanged.
+   *Amendment (2026-12-09):* the OS-update layer sits behind `ARG OS_UPDATES`, which CI and the release workflow
+   set to the current UTC date. Otherwise the GitHub Actions layer cache keeps serving an `apt-get upgrade` /
+   `apk upgrade` layer from before a fix was published, and Trivy fails on a CVE the distro has already fixed.
 5. **Gitleaks allowlist** (`.gitleaks.toml`): default rules plus one entry, the Azurite emulator's published
    development key used in object-store unit tests.
 

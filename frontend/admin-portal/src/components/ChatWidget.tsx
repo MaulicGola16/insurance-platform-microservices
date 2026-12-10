@@ -237,7 +237,7 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
                     {message.pendingAction.summary && <small>{message.pendingAction.summary}</small>}
                     <div className="chat-pending-actions">
                       <button type="button" className="chat-confirm" onClick={() => void send('Yes, raise the request', true)} disabled={busy}>Confirm</button>
-                      <button type="button" className="chat-text-button" onClick={() => void send('No, cancel', false)} disabled={busy}>Cancel</button>
+                      <button type="button" className="chat-decline" onClick={() => void send('No, cancel', false)} disabled={busy}>Cancel</button>
                     </div>
                   </div>
                 )}

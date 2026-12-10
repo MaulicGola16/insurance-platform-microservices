@@ -183,3 +183,24 @@ async def test_recursion_limit_gives_fallback_reply(make_ctx: Any) -> None:
     ctx = await make_ctx(ScriptedModel(loop), agent_max_steps=10, graph_recursion_limit=10)
     body = (await chat(ctx, CUSTOMER_A, "CUSTOMER", "my claims")).json()
     assert "human agent" in body["reply"] and body["agents"] == []
+
+
+async def test_decline_sticks_even_if_the_model_proposes_again(make_ctx: Any) -> None:
+    propose = ToolCall("p1", "propose_support_task", {"type": "CANCEL_POLICY", "summary": "cancel POL-1"})
+    again = ToolCall("p2", "propose_support_task", {"type": "CANCEL_POLICY", "summary": "cancel POL-1"})
+    model = ScriptedModel(
+        [
+            ModelReply(None, [propose]),
+            ModelReply(None, [again]),
+            ModelReply("Okay, I haven't raised anything."),
+        ]
+    )
+    ctx = await make_ctx(model)
+    conv = (await chat(ctx, CUSTOMER_A, "CUSTOMER", "cancel my policy")).json()["conversationId"]
+    body = (await confirm(ctx, CUSTOMER_A, conv, False)).json()
+    assert body["pendingAction"] is None and body["task"] is None  # no second confirmation card
+    assert body["reply"] == "Okay, I haven't raised anything."
+    assert model.tools_offered == [4, 3, 3]  # after the answer, propose_support_task is no longer offered
+    second_round = [m for m in model.seen[2] if m["role"] == "tool"]
+    assert "ALREADY_ANSWERED" in second_round[-1]["content"]
+    assert await _count(ctx, "SELECT count(*) FROM agent_task") == 0

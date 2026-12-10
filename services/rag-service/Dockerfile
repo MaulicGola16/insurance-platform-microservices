@@ -9,6 +9,8 @@ RUN /venv/bin/pip install --no-cache-dir -r requirements.txt \
 
 FROM python:3.14.7-slim
 # OS security updates; pip removed (not needed at runtime, and its vendored certifi/urllib3 lag behind)
+# changes daily in CI (OS_UPDATES=<date>) so the OS-update layer below is never a stale cached copy
+ARG OS_UPDATES=local
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
  && python -m pip uninstall -y --root-user-action ignore pip \
  && useradd --create-home --uid 10001 app \
