@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -143,6 +144,8 @@ class Upstreams:
     def __init__(self) -> None:
         self.down: set[str] = set()
         self.calls: list[tuple[str, str, str | None]] = []  # (method, path, bearer sub)
+        # per-test overrides: path -> handler(request, bearer sub)
+        self.routes: dict[str, Callable[[httpx.Request, str | None], httpx.Response]] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -151,6 +154,14 @@ class Upstreams:
         self.calls.append((request.method, path, sub))
         if any(path.startswith(p) for p in self.down):
             raise httpx.ConnectError("down")
+        if path in self.routes:
+            return self.routes[path](request, sub)
+        if path in ("/auth/agents/me/customers", "/auth/users"):  # staff customer directory (ADR-0014)
+            people = [
+                {"id": CUSTOMER_A, "fullName": "Asha Rao", "role": "CUSTOMER"},
+                {"id": CUSTOMER_B, "fullName": "Ravi Kumar", "role": "CUSTOMER"},
+            ]
+            return httpx.Response(200, json={"items": people, "total": 2})
         if path == "/knowledge/search":
             return httpx.Response(
                 200,
@@ -260,6 +271,7 @@ async def make_ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, upstreams: Ups
         await conn.execute(
             text(
                 "TRUNCATE conversation, message, agent_task, agent_audit, guardrail_event, "
+                "working_memory, memory_episode, memory_fact, "
                 "graph_checkpoint, graph_checkpoint_blob, graph_checkpoint_write"
             )
         )
@@ -267,6 +279,8 @@ async def make_ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, upstreams: Ups
     clients: list[httpx.AsyncClient] = []
 
     async def build(model: Any = None, router: Any = None, **settings_overrides: Any) -> Any:
+        # Graph tests drive the LLM path; engine tests (test_chatbot_engine.py) pass engine_enabled=True.
+        settings_overrides.setdefault("engine_enabled", False)
         settings = Settings(
             database_url=database_url,
             log_level="WARNING",
@@ -275,6 +289,7 @@ async def make_ctx(database_url: str, rsa_key: rsa.RSAPrivateKey, upstreams: Ups
             policy_service_url="http://policy",
             claims_service_url="http://claims",
             payment_service_url="http://payment",
+            auth_service_url="http://auth",
             **settings_overrides,
         )
         app = create_app(

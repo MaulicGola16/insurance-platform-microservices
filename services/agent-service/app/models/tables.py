@@ -90,3 +90,68 @@ class AgentAuditRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (Index("ix_agent_audit_user_created", "user_id", "created_at"),)
+
+
+# ----------------------------------------------------------------------------------- memory (ADR-0014)
+
+FACT_KEYS = (
+    "preferred_name",
+    "contact_channel",
+    "contact_time",
+    "language",
+    "family",
+    "city",
+    "answer_style",
+    "note",
+)
+
+
+class WorkingMemoryRow(Base):
+    """Short-term memory of one conversation (BR-19): focus, last list, awaiting slot, pending action."""
+
+    __tablename__ = "working_memory"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    slots: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_working_memory_user", "user_id"),)
+
+
+class MemoryEpisodeRow(Base):
+    """Long-term episodic memory: one summary per conversation (BR-21)."""
+
+    __tablename__ = "memory_episode"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    role: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    events: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_memory_episode_user_updated", "user_id", "updated_at"),)
+
+
+class MemoryFactRow(Base):
+    """Semantic memory: facts the user stated about themselves (BR-22)."""
+
+    __tablename__ = "memory_fact"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    key: Mapped[str] = mapped_column(Text, nullable=False)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(f"key IN ({_in(FACT_KEYS)})", name="ck_memory_fact_key"),
+        CheckConstraint("source IN ('STATED','EXPLICIT')", name="ck_memory_fact_source"),
+        CheckConstraint("char_length(value) <= 120", name="ck_memory_fact_value_len"),
+        Index("ix_memory_fact_user_key", "user_id", "key"),
+    )

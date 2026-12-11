@@ -105,6 +105,15 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Conversation' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: CONVERSATION_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      tags: [chat]
+      summary: >-
+        Delete one of my conversations (BR-26) — its messages, working memory, episode summary and any paused
+        action. Escalated tasks stay (their conversationId becomes null); the audit log stays. Another user's → 404.
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: CONVERSATION_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /assistant/tasks:
     get:
@@ -148,6 +157,35 @@ paths:
         '403': { description: "CUSTOMER, or AGENT not assigned to the task's customer", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: TASK_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Task is not OPEN (INVALID_STATE), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /assistant/memory:
+    get:
+      tags: [memory]
+      summary: What the assistant remembers about me — facts and past-conversation summaries (ADR-0014, own only)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MemoryView' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [memory]
+      summary: Forget everything about me — facts, episodes and working memory (BR-23)
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /assistant/memory/facts/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/FactKey' }
+    delete:
+      tags: [memory]
+      summary: Forget one remembered fact (all notes for key=note)
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: MEMORY_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /health:
     get:
@@ -213,6 +251,57 @@ components:
           type: array
           items: { type: string, enum: [PII_MASKED, HIDDEN_CHARACTERS, PROMPT_BLOCKED, UNTRUSTED_CONTENT, OUTPUT_PII, PROMPT_LEAK, UNVERIFIED_REFERENCE, UNVERIFIED_AMOUNT] }
           description: ADR-0009 signals raised this turn (input masking, flagged tool results, reply redactions)
+        answeredBy:
+          type: string
+          enum: [ENGINE, LLM]
+          description: "ENGINE = in-house chatbot engine or offline model, no LLM call; LLM = Azure OpenAI graph (ADR-0014)"
+        intent:
+          allOf: [{ $ref: '#/components/schemas/Intent' }]
+          nullable: true
+          description: what the in-house engine recognised (null when blocked or on a confirmAction turn)
+        memory: { $ref: '#/components/schemas/MemoryUse' }
+    Intent:
+      type: object
+      required: [name, confidence]
+      properties:
+        name:
+          type: string
+          enum: [GREETING, THANKS, GOODBYE, HELP, LIST_POLICIES, POLICY_DETAIL, LIST_CLAIMS, CLAIM_DETAIL, LIST_PAYMENTS, PREMIUM_DUE, LIST_PLANS, ESCALATE, MEMORY_RECALL, MEMORY_PROFILE, MEMORY_FORGET, REMEMBER, MY_CUSTOMERS, FOCUS_CUSTOMER, MY_TASKS, KNOWLEDGE, UNKNOWN]
+        confidence: { type: number, minimum: 0, maximum: 1 }
+    MemoryItem:
+      type: object
+      required: [type, detail]
+      properties:
+        type: { type: string, enum: [WORKING, EPISODIC, SEMANTIC] }
+        detail: { type: string, maxLength: 200 }
+    MemoryUse:
+      type: object
+      required: [recalled, learned]
+      properties:
+        recalled: { type: array, items: { $ref: '#/components/schemas/MemoryItem' }, description: memory used to answer this turn }
+        learned: { type: array, items: { $ref: '#/components/schemas/MemoryItem' }, description: memory stored or updated this turn }
+    FactKey: { type: string, enum: [preferred_name, contact_channel, contact_time, language, family, city, answer_style, note] }
+    Fact:
+      type: object
+      required: [key, label, value, updatedAt]
+      properties:
+        key: { $ref: '#/components/schemas/FactKey' }
+        label: { type: string }
+        value: { type: string, maxLength: 120 }
+        updatedAt: { type: string, format: date-time }
+    Episode:
+      type: object
+      required: [conversationId, summary, updatedAt]
+      properties:
+        conversationId: { type: string, format: uuid }
+        summary: { type: string }
+        updatedAt: { type: string, format: date-time }
+    MemoryView:
+      type: object
+      required: [facts, episodes]
+      properties:
+        facts: { type: array, items: { $ref: '#/components/schemas/Fact' } }
+        episodes: { type: array, items: { $ref: '#/components/schemas/Episode' }, description: newest first }
     Message:
       type: object
       required: [role, content, createdAt]

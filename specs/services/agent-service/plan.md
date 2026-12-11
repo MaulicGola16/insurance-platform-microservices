@@ -85,6 +85,29 @@ covers acceptance criteria 1-6, restart, token-not-in-checkpoint and TTL; `test_
 saver gives the same results and state history as `InMemorySaver`; `test_lc_models.py` checks the Azure request
 shape with an httpx mock transport; `test_graph_doc.py` keeps `docs/agent-graph.md` equal to `draw_mermaid()`.
 
+## In-house engine and memory (ADR-0014)
+Layout: `app/services/chatbot/` — `intents.py` (labelled example phrases per intent), `nlu.py` (TF-IDF over word
+unigrams/bigrams + char trigrams, cosine nearest example, plus high-precision cue rules; entity extraction:
+`POL-…`/`CLM-…` numbers, UUIDs, ordinals, product type, customer names from the caller's directory),
+`memory.py` (working-memory dataclass, rule-based fact extractors that refuse sensitive text, episode summaries,
+the `<memory>` prompt block), `engine.py` (`ChatEngine.respond` / `confirm`, one handler per intent).
+`app/services/memory_store.py` holds every memory query, always filtered by `user_id`.
+
+Turn: guard → load memory (working slots of this conversation, facts, last `MEMORY_EPISODES_RECALLED` episodes of
+other conversations) → extract stated facts → staff only: customer directory (`GET /auth/agents/me/customers` or
+`GET /auth/users?role=CUSTOMER`, caller's token) → `ChatEngine.respond` → if `None`, the graph runs with
+`state.memory` appended to each specialist's system prompt → persist turn → write back working memory, new facts,
+episode. `confirmAction` first checks `pendingAction` in working memory (engine escalation), then a graph interrupt.
+Blocked prompts learn nothing; "forget me" deletes all three memories and keeps nothing of that turn.
+
+Config: `ENGINE_ENABLED` (true; false sends every message to the graph — graph tests use this),
+`ENGINE_CONFIDENCE_THRESHOLD` (0.45), `MEMORY_RETENTION_DAYS` (180, swept with the hourly checkpoint cleanup),
+`MEMORY_EPISODES_RECALLED` (3), `AUTH_SERVICE_URL`. Audit `model` is `nexora-engine` for engine turns.
+
+Testing: `tests/unit/test_chatbot_nlu.py` (held-out phrasing accuracy ≥ 90%, out-of-scope below threshold,
+entities, fact extractors, sensitive refusals); `tests/integration/test_chatbot_engine.py` (acceptance criteria
+7-14, forget endpoints, retention, blocked prompts).
+
 ## Data
 | Table | Notes |
 |---|---|
@@ -95,3 +118,6 @@ shape with an httpx mock transport; `test_graph_doc.py` keeps `docs/agent-graph.
 | message | FK conversation (cascade); role ∈ user/assistant; `citations`, `tools_used` JSONB |
 | agent_task | type/status CHECKs; indexes customer_id, (assigned_agent_id, status) |
 | agent_audit | masked message, reply, tools, model, flagged; `agents` JSONB (ADR-0013) |
+| working_memory | PK conversation_id; `user_id`, `slots` JSONB (focus, last list, awaiting, pending action, events) |
+| memory_episode | PK conversation_id; `user_id`, `role`, `summary`, `events` JSONB; index (user_id, updated_at) |
+| memory_fact | `user_id`, `key` (CHECK: 8 keys), `value` ≤ 120 chars, `source` STATED/EXPLICIT; one per key except `note` (≤ 5) |

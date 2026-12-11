@@ -83,6 +83,7 @@ class TurnState(TypedDict, total=False):
     message: str  # masked
     history: list[dict[str, Any]]  # earlier turns of this conversation, masked
     role: str
+    memory: str  # <memory> block: facts, earlier episodes, current focus (ADR-0014 BR-24); data, not rules
     route: list[str]
     queue: list[str]
     current: str | None
@@ -115,7 +116,10 @@ def _actor(p: Principal) -> dict[str, str]:
 
 
 def _start(agent: str, state: TurnState) -> list[AnyMessage]:
-    msgs: list[AnyMessage] = [SystemMessage(system_prompt(agent, state.get("role", "CUSTOMER")))]
+    prompt = system_prompt(agent, state.get("role", "CUSTOMER"))
+    if state.get("memory"):
+        prompt += "\n\n" + state["memory"]
+    msgs: list[AnyMessage] = [SystemMessage(prompt)]
     for m in state.get("history", []):
         msgs.append(HumanMessage(m["content"]) if m["role"] == "user" else AIMessage(m["content"]))
     msgs.append(HumanMessage(state["message"]))

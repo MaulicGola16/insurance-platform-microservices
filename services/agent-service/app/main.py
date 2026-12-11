@@ -18,11 +18,13 @@ from app.core.logging import CorrelationIdMiddleware, configure_logging
 from app.core.security import JwksKeyResolver, JwtVerifier, KeyResolver, require_admin
 from app.services import guardrail_events
 from app.services.agent import AssistantService
+from app.services.chatbot.engine import ChatEngine
 from app.services.graph.checkpoint import SqlAlchemyCheckpointSaver
 from app.services.graph.routing import LlmRouter, Router, keyword_router
 from app.services.guardrail_events import GuardrailLog
 from app.services.lc_models import build_chat_model, model_label
 from app.services.llm import AzureOpenAIChat, ChatModel, LocalChatModel
+from app.services.memory_store import MemoryStore
 from app.services.recommender import Catalogue, Recommender
 from app.services.store import Store
 from app.services.tools import ToolRunner
@@ -81,10 +83,11 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
 
     glog = GuardrailLog(async_sessionmaker(engine, expire_on_commit=False), "agent-service")
     kwargs = {"clock": deps.clock} if deps.clock else {}
+    tools = ToolRunner(http, settings)
     service = AssistantService(
         Store(engine),
         chat_model,
-        ToolRunner(http, settings),
+        tools,
         SqlAlchemyCheckpointSaver(engine),
         router=router,
         max_steps=settings.agent_max_steps,
@@ -92,6 +95,10 @@ def create_app(settings: Settings | None = None, deps: Deps | None = None) -> Fa
         recursion_limit=settings.graph_recursion_limit,
         checkpoint_ttl_days=settings.graph_checkpoint_ttl_days,
         guardrails=glog,
+        memory=MemoryStore(engine),
+        engine=ChatEngine(tools, settings.engine_confidence_threshold) if settings.engine_enabled else None,
+        memory_retention_days=settings.memory_retention_days,
+        episodes_recalled=settings.memory_episodes_recalled,
         **kwargs,
     )
 

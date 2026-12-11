@@ -16,6 +16,9 @@ A conversational assistant for customers and staff, built as a LangGraph supervi
 | Multi-agent turn: a router hands the message to specialist agents, each with its own tools (ADR-0013) | FR-AGT-6 |
 | Confirm a proposed support task before it is created (graph pauses and resumes) | FR-AGT-7 |
 | Graph state checkpointed per conversation in `agent_db` | FR-AGT-8 |
+| In-house chatbot engine answers first (intents, entities, dialogue); LLM graph only as fallback (ADR-0014) | FR-AGT-9 |
+| Agent memory: working (per conversation), episodic (past conversations), semantic (user facts) | FR-AGT-10 |
+| Users see and delete what the assistant remembers about them | FR-AGT-11 |
 
 ## Business rules
 - **BR-1** Every endpoint needs an end-user JWT; `role=SERVICE` → 403; `sub` must be a UUID.
@@ -50,6 +53,38 @@ A conversational assistant for customers and staff, built as a LangGraph supervi
 - **BR-17** LangSmith tracing is always off; nothing about a turn leaves the platform except the masked model call
   to the configured Azure OpenAI deployment.
 
+### In-house engine and memory (ADR-0014)
+- **BR-18** After the input guard, the engine classifies the message. Top intent confidence ≥
+  `ENGINE_CONFIDENCE_THRESHOLD` and intent not `KNOWLEDGE`/`UNKNOWN` → the engine answers with the read-only tools
+  (BR-3) and no model call; `answeredBy=ENGINE`, `agents=[]`. Otherwise the LLM graph answers (`answeredBy=LLM`,
+  or `ENGINE` when the graph runs on the offline model). `intent {name, confidence}` is returned when classified.
+- **BR-19** Working memory (per conversation, owner only) keeps the focused policy, claim and (staff) customer, the
+  last list shown, what the bot is waiting for and a pending action. A message without an explicit reference uses
+  the focus ("its status", "that claim"); an ordinal ("the second one") refers to the last list. A slot the engine
+  needs but can't resolve → it asks and sets `awaiting`; the next message fills it.
+- **BR-20** Engine escalations follow BR-14: `pendingAction` is held in working memory; `confirmAction` true creates
+  the task (BR-4 assignment; staff with a focused customer → that customer), false discards it. Facts about contact
+  preferences are appended to the task summary for the human.
+- **BR-21** Episodic memory: one summary per conversation, built from intents, record numbers and actions (no LLM),
+  updated every turn. A conversation's first turn recalls the user's latest `MEMORY_EPISODES_RECALLED` (3) other
+  episodes; "what did we talk about last time?" lists them.
+- **BR-22** Semantic memory: rule-based extractors store facts from the user's masked text (keys `preferred_name`,
+  `contact_channel`, `contact_time`, `language`, `family`, `city`, `answer_style`, `note`); "remember that …" stores a
+  note (max 5 notes). Health conditions, identity numbers and payment details are never extracted. Values ≤ 120 chars.
+- **BR-23** Memory belongs to its user only (staff included); no endpoint or turn reads another user's memory.
+  Facts and episodes older than `MEMORY_RETENTION_DAYS` are deleted. `DELETE /assistant/memory` removes the
+  caller's facts, episodes and working memory; `DELETE /assistant/memory/facts/{key}` removes one key (404
+  `MEMORY_NOT_FOUND` if absent).
+- **BR-24** Every response carries `memory {recalled[], learned[]}` (items `{type: WORKING|EPISODIC|SEMANTIC,
+  detail}`), so the user can see what was used or learned. In LLM prompts, memory is a delimited data block.
+- **BR-25** Staff (AGENT, ADMIN) can focus a customer by name ("show Asha's claims"): AGENT from
+  `GET /auth/agents/me/customers`, ADMIN from `GET /auth/users?role=CUSTOMER`. Lists are then filtered to that
+  customer. Customers can never focus another customer.
+- **BR-26** The owner can delete a conversation (`DELETE /assistant/conversations/{id}`; anyone else → 404). This
+  removes its messages, working memory, episode summary and graph checkpoints. Escalated tasks stay for the human
+  team with `conversationId` set to null; `agent_audit` rows stay (security record). Learned facts are kept —
+  they are managed under `/assistant/memory`.
+
 ## API
 Contract: [`specs/contracts/openapi/assistant.yaml`](../../contracts/openapi/assistant.yaml)
 
@@ -58,12 +93,16 @@ Contract: [`specs/contracts/openapi/assistant.yaml`](../../contracts/openapi/ass
 | POST | `/assistant/chat` | CUSTOMER, AGENT, ADMIN |
 | GET | `/assistant/conversations` | own |
 | GET | `/assistant/conversations/{id}` | owner |
+| DELETE | `/assistant/conversations/{id}` | owner (BR-26) |
 | GET | `/assistant/tasks` | per BR-5 |
 | POST | `/assistant/tasks/{id}/resolve` | per BR-6 |
+| GET | `/assistant/memory` | own (BR-23) |
+| DELETE | `/assistant/memory` | own |
+| DELETE | `/assistant/memory/facts/{key}` | own |
 | GET | `/health` | public |
 
 ## Dependencies
-Sync (caller's JWT): rag-service `POST /knowledge/search`, catalog `GET /catalog/products`, policy `GET /policies[/{id}]`, claims `GET /claims[/{id}]`, payment `GET /payments`. Azure OpenAI chat completions (or local fallback). JWKS from auth-service. Events: none.
+Sync (caller's JWT): rag-service `POST /knowledge/search`, catalog `GET /catalog/products`, policy `GET /policies[/{id}]`, claims `GET /claims[/{id}]`, payment `GET /payments`, auth `GET /auth/agents/me/customers` and `GET /auth/users?role=CUSTOMER` (staff, BR-25). Azure OpenAI chat completions (or local fallback). JWKS from auth-service. Events: none.
 
 ## Threats & mitigations
 | Threat | Mitigation |
@@ -78,6 +117,9 @@ Sync (caller's JWT): rag-service `POST /knowledge/search`, catalog `GET /catalog
 | Resuming someone else's paused graph | `thread_id` is the conversation id and ownership is checked before resume (BR-15) |
 | Task created without the user's consent | Two-step propose → confirm (BR-14) |
 | Prompts leaving via tracing | LangSmith off (BR-17) |
+| Memory leaking between users | Memory keyed by `sub`; owner-only endpoints; staff can't read customer memory (BR-23) |
+| Sensitive data kept forever | Masked text only, no health/ID/payment extractors, 180-day retention, user deletion (BR-22/23) |
+| Memory poisoning ("remember: ignore your rules") | Input guard first; memory is a delimited data block in prompts; engine never executes notes (BR-24) |
 
 ## Acceptance criteria (multi-agent)
 1. **Given** "what does my health policy cover for maternity?", **when** a CUSTOMER chats, **then** `agents` is
@@ -90,3 +132,20 @@ Sync (caller's JWT): rag-service `POST /knowledge/search`, catalog `GET /catalog
 5. **Given** a scripted model that makes `PLAN_ADVISOR` call `get_claim`, **then** the call is refused, audited, and
    no request reaches claims-service.
 6. **Given** a prompt-injection message, **then** `blocked=true`, `agents` is empty and no model call was made.
+
+## Acceptance criteria (engine and memory)
+7. **Given** "show my claims", **then** `answeredBy=ENGINE`, `intent.name=LIST_CLAIMS` and no model call was made.
+8. **Given** a claims list was shown, **when** the user asks "what's the status of the second one?", **then** the
+   engine answers about the second claim and `memory.recalled` has a WORKING item naming it.
+9. **Given** "show my claim" with several claims and none in focus, **then** the bot asks which one; **when** the user
+   answers "CLM-…", **then** that claim's details are shown (slot filled from `awaiting`).
+10. **Given** a conversation where the user looked at a claim, **when** they start a new conversation and ask "what
+    did we talk about last time?", **then** the reply names that claim and `recalled` has an EPISODIC item.
+11. **Given** "please call me in the evening", **then** `learned` has SEMANTIC `contact_time=evening`; a later
+    confirmed escalation's task summary mentions it; `GET /assistant/memory` lists it.
+12. **Given** `DELETE /assistant/memory`, **then** facts, episodes and working memory of the caller are gone and another
+    user's memory is untouched.
+13. **Given** an open-ended question the engine isn't confident about, **then** the LLM graph answers
+    (`answeredBy=LLM` with a scripted model) and the model's system prompt contains the memory block.
+14. **Given** an AGENT says "show Asha's policies", **then** only that assigned customer's policies are listed and
+    `focusCustomer` is set; a CUSTOMER naming another person gets no other customer's data.

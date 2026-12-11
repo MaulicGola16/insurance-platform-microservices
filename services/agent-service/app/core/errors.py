@@ -50,6 +50,10 @@ def no_pending_action() -> AppError:
     return AppError(409, "NO_PENDING_ACTION", "There is no proposed request waiting for confirmation")
 
 
+def memory_not_found() -> AppError:
+    return AppError(404, "MEMORY_NOT_FOUND", "Nothing is remembered under that key")
+
+
 def dependency_unavailable(what: str) -> AppError:
     return AppError(503, "DEPENDENCY_UNAVAILABLE", f"{what} is unavailable")
 

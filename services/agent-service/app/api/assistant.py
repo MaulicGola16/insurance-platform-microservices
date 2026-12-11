@@ -2,7 +2,7 @@
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.core.security import Principal, require_user
 from app.schemas.assistant import ChatRequest, ResolveRequest, TaskStatus
@@ -39,6 +39,30 @@ async def conversations(user: User, request: Request) -> dict[str, Any]:
 @router.get("/conversations/{conversation_id}")
 async def conversation(conversation_id: str, user: User, request: Request) -> dict[str, Any]:
     return await _svc(request).get_conversation(user, conversation_id)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(conversation_id: str, user: User, request: Request) -> Response:
+    await _svc(request).delete_conversation(user, conversation_id)
+    return Response(status_code=204)
+
+
+@router.get("/memory")
+async def memory(user: User, request: Request) -> dict[str, Any]:
+    """What the assistant remembers about the caller (ADR-0014 BR-23). Always the caller's own memory."""
+    return await _svc(request).get_memory(user)
+
+
+@router.delete("/memory", status_code=204)
+async def forget_memory(user: User, request: Request) -> Response:
+    await _svc(request).forget_memory(user)
+    return Response(status_code=204)
+
+
+@router.delete("/memory/facts/{key}", status_code=204)
+async def forget_fact(key: str, user: User, request: Request) -> Response:
+    await _svc(request).forget_fact(user, key)
+    return Response(status_code=204)
 
 
 @router.get("/tasks")

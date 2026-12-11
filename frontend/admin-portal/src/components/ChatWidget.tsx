@@ -16,6 +16,25 @@ export type ChatResponse = {
   pendingAction?: PendingAction | null;
   agents?: string[];
   blocked: boolean;
+  answeredBy?: 'ENGINE' | 'LLM';
+  intent?: Intent | null;
+  memory?: MemoryUse;
+};
+
+// ADR-0014: the in-house engine answers routine questions; memory chips show what it recalled or learned
+export type Intent = { name: string; confidence: number };
+export type MemoryItem = { type: 'WORKING' | 'EPISODIC' | 'SEMANTIC'; detail: string };
+export type MemoryUse = { recalled: MemoryItem[]; learned: MemoryItem[] };
+export type Fact = { key: string; label: string; value: string; updatedAt: string };
+export type Episode = { conversationId: string; summary: string; updatedAt: string };
+export type MemoryView = { facts: Fact[]; episodes: Episode[] };
+export type ConversationSummary = { id: string; title: string; updatedAt: string };
+type StoredMessage = { role: 'user' | 'assistant'; content: string; citations?: Citation[]; toolsUsed?: string[] };
+
+export const MEMORY_LABELS: Record<MemoryItem['type'], string> = {
+  WORKING: 'This chat',
+  EPISODIC: 'Earlier chat',
+  SEMANTIC: 'About you',
 };
 
 type ChatMessage =
@@ -30,6 +49,9 @@ type ChatMessage =
       pendingAction?: PendingAction | null;
       agents: string[];
       blocked: boolean;
+      answeredBy?: 'ENGINE' | 'LLM';
+      intent?: Intent | null;
+      memory?: MemoryUse;
     };
 
 // ADR-0013: which specialist answered, shown as a small badge under the reply
@@ -68,6 +90,49 @@ async function postChat(apiBase: string, token: string, body: ChatBody): Promise
   return await response.json() as ChatResponse;
 }
 
+async function memoryRequest(apiBase: string, token: string, path: string, method = 'GET'): Promise<MemoryView | null> {
+  const response = await fetch(`${apiBase}/assistant/memory${path}`, { method, headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok && response.status !== 404) throw new Error('Memory is unavailable right now');
+  return method === 'GET' ? await response.json() as MemoryView : null;
+}
+
+async function getJson<T>(apiBase: string, token: string, path: string): Promise<T> {
+  const response = await fetch(`${apiBase}${path}`, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error('Your chats could not be loaded right now');
+  return await response.json() as T;
+}
+
+const DAY = 86_400_000;
+
+// Sidebar sections like "Today" / "Yesterday" (local time)
+export function historyGroup(iso: string, now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const at = new Date(iso).getTime();
+  if (at >= start) return 'Today';
+  if (at >= start - DAY) return 'Yesterday';
+  if (at >= start - 7 * DAY) return 'Previous 7 days';
+  return 'Older';
+}
+
+function groupHistory(items: ConversationSummary[]) {
+  const groups: { label: string; items: ConversationSummary[] }[] = [];
+  for (const item of items) {
+    const label = historyGroup(item.updatedAt);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(item);
+    else groups.push({ label, items: [item] });
+  }
+  return groups;
+}
+
+function ExpandIcon({ expanded }: { expanded: boolean }) {
+  return expanded ? (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" /></svg>
+  ) : (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6" /></svg>
+  );
+}
+
 function humanise(code: string) {
   return code.toLowerCase().replace(/_/g, ' ');
 }
@@ -100,6 +165,14 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memory, setMemory] = useState<MemoryView | null>(null);
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [history, setHistory] = useState<ConversationSummary[]>([]);
+  const [search, setSearch] = useState('');
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -116,8 +189,57 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
     if (list && typeof list.scrollTo === 'function') list.scrollTo({ top: list.scrollHeight });
   }, [messages, busy]);
 
+  useEffect(() => {
+    if (expanded) void loadHistory();
+    // loadHistory only reads props; re-run when full screen opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded]);
+
+  async function loadHistory() {
+    try {
+      const page = await getJson<{ items: ConversationSummary[] }>(apiBase, token, '/assistant/conversations');
+      setHistory(page.items || []);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Your chats could not be loaded right now');
+    }
+  }
+
+  async function openConversation(id: string) {
+    if (busy) return;
+    setError('');
+    try {
+      const conversation = await getJson<{ messages: StoredMessage[] }>(apiBase, token, `/assistant/conversations/${encodeURIComponent(id)}`);
+      setMessages(conversation.messages.map((m) => (m.role === 'user'
+        ? { id: nextId.current++, role: 'user' as const, content: m.content }
+        : { id: nextId.current++, role: 'assistant' as const, content: m.content, citations: m.citations || [], toolsUsed: m.toolsUsed || [], agents: [], blocked: false })));
+      setConversationId(id);
+      setMemoryOpen(false);
+      inputRef.current?.focus();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Your chats could not be loaded right now');
+    }
+  }
+
+  // BR-26: delete one of my chats (asks first; permanent)
+  async function deleteConversation(id: string) {
+    setError('');
+    try {
+      const response = await fetch(`${apiBase}/assistant/conversations/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok && response.status !== 404) throw new Error('That chat could not be deleted right now');
+      setHistory((current) => current.filter((c) => c.id !== id));
+      setConfirmDelete(null);
+      if (id === conversationId) reset();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'That chat could not be deleted right now');
+    }
+  }
+
   function close() {
     setOpen(false);
+    setExpanded(false);
     launcherRef.current?.focus();
   }
 
@@ -125,7 +247,34 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
     setMessages([]);
     setConversationId(undefined);
     setError('');
+    setMemoryOpen(false);
     inputRef.current?.focus();
+  }
+
+  async function loadMemory() {
+    setError('');
+    try {
+      setMemory(await memoryRequest(apiBase, token, ''));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Memory is unavailable right now');
+    }
+  }
+
+  function toggleMemory() {
+    setConfirmForget(false);
+    if (!memoryOpen) void loadMemory();
+    setMemoryOpen(!memoryOpen);
+  }
+
+  async function forget(key?: string) {
+    setError('');
+    try {
+      await memoryRequest(apiBase, token, key ? `/facts/${encodeURIComponent(key)}` : '', 'DELETE');
+      setConfirmForget(false);
+      await loadMemory();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Memory is unavailable right now');
+    }
   }
 
   // confirmAction answers a pending action (BR-14): true raises the request, false discards it
@@ -156,7 +305,11 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
         pendingAction: result.pendingAction,
         agents: result.agents || [],
         blocked: Boolean(result.blocked),
+        answeredBy: result.answeredBy,
+        intent: result.intent,
+        memory: result.memory,
       }]);
+      if (expanded) void loadHistory();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The assistant could not answer right now');
     } finally {
@@ -180,26 +333,128 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
   function onPanelKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {
       event.stopPropagation();
-      close();
+      if (menuFor || confirmDelete) {
+        setMenuFor(null);
+        setConfirmDelete(null);
+      } else if (expanded) setExpanded(false);
+      else close();
     }
   }
 
   return (
     <div className="chat-widget">
       {open && (
-                <section className="chat-panel" id={panelId} role="dialog" aria-label={title} onKeyDown={onPanelKeyDown}>
+                <section className={`chat-panel${expanded ? ' expanded' : ''}`} id={panelId} role="dialog" aria-label={title} onKeyDown={onPanelKeyDown}>
+          {expanded && (
+            <aside className="chat-sidebar" aria-label="Your chats">
+              <p className="chat-sidebar-brand"><span aria-hidden="true">✦</span> {title}</p>
+              <button type="button" className="chat-new" onClick={reset} disabled={busy}><span aria-hidden="true">+</span> New chat</button>
+              <label className="chat-sr" htmlFor={`${panelId}-search`}>Search chats</label>
+              <input id={`${panelId}-search`} className="chat-search" type="search" placeholder="Search chats" value={search} onChange={(event) => setSearch(event.target.value)} />
+              <nav className="chat-history" aria-label="Recent chats">
+                {history.length === 0 && <p className="chat-history-empty">Your chats will appear here.</p>}
+                {groupHistory(history.filter((c) => c.title.toLowerCase().includes(search.trim().toLowerCase()))).map((group) => (
+                  <section key={group.label} aria-label={group.label}>
+                    <h3>{group.label}</h3>
+                    <ul>
+                      {group.items.map((c) => (
+                        <li key={c.id} className={menuFor === c.id || confirmDelete === c.id ? 'active' : undefined}>
+                          {confirmDelete === c.id ? (
+                            <div className="chat-delete-confirm" role="group" aria-label={`Delete ${c.title}?`}>
+                              <span>Delete this chat?</span>
+                              <button type="button" className="chat-delete-yes" onClick={() => void deleteConversation(c.id)}>Delete</button>
+                              <button type="button" className="chat-delete-no" onClick={() => setConfirmDelete(null)}>Cancel</button>
+                            </div>
+                          ) : (
+                            <>
+                              <button type="button" className="chat-history-open" onClick={() => void openConversation(c.id)} aria-current={c.id === conversationId ? 'true' : undefined} title={c.title}>{c.title}</button>
+                              <button
+                                type="button"
+                                className="chat-history-more"
+                                aria-label={`Options for ${c.title}`}
+                                aria-haspopup="menu"
+                                aria-expanded={menuFor === c.id}
+                                onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}
+                              >
+                                <span aria-hidden="true">⋯</span>
+                              </button>
+                              {menuFor === c.id && (
+                                <div className="chat-history-menu" role="menu" aria-label={`Options for ${c.title}`}>
+                                  <button type="button" role="menuitem" onClick={() => { setMenuFor(null); setConfirmDelete(c.id); }}>Delete chat</button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </nav>
+              <button type="button" className="chat-sidebar-memory" onClick={toggleMemory} aria-pressed={memoryOpen}>
+                <strong>Memory</strong>
+                <small>What I remember about you</small>
+              </button>
+            </aside>
+          )}
+          <div className="chat-main">
           <header className="chat-header">
             <div>
               <h2>{title}</h2>
               <p>Answers come from policy documents, SOPs and the records you can access.</p>
             </div>
             <div className="chat-header-actions">
-              <button type="button" className="chat-text-button" onClick={reset} disabled={busy}>New chat</button>
+              {(!expanded || memoryOpen) && (
+                <button type="button" className="chat-text-button" onClick={toggleMemory} aria-pressed={memoryOpen}>{memoryOpen ? 'Back to chat' : 'Memory'}</button>
+              )}
+              {!expanded && <button type="button" className="chat-text-button" onClick={reset} disabled={busy}>New chat</button>}
+              <button type="button" className="chat-icon-button" onClick={() => setExpanded(!expanded)} aria-label={expanded ? 'Exit full screen' : 'Full screen'} aria-pressed={expanded}><ExpandIcon expanded={expanded} /></button>
               <button type="button" className="chat-icon-button" onClick={close} aria-label="Close assistant"><CloseIcon /></button>
             </div>
           </header>
 
-          <div className="chat-messages" ref={listRef} aria-live="polite" aria-busy={busy}>
+          {memoryOpen && (
+            <div className="chat-memory" aria-label="What I remember">
+              <h3>What I remember about you</h3>
+              {memory === null && <p className="chat-memory-empty">Loading…</p>}
+              {memory && memory.facts.length === 0 && memory.episodes.length === 0 && (
+                <p className="chat-memory-empty">Nothing yet. Tell me things like “call me in the evening” or “I prefer email”.</p>
+              )}
+              {memory && memory.facts.length > 0 && (
+                <ul className="chat-facts" aria-label="Saved preferences">
+                  {memory.facts.map((fact, index) => (
+                    <li key={`${fact.key}-${index}`}>
+                      <span><strong>{fact.label}:</strong> {fact.value}</span>
+                      <button type="button" className="chat-forget" onClick={() => void forget(fact.key)} aria-label={`Forget ${fact.label}`}>Forget</button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {memory && memory.episodes.length > 0 && (
+                <>
+                  <h4>Earlier conversations</h4>
+                  <ul className="chat-episodes">
+                    {memory.episodes.map((episode) => (
+                      <li key={episode.conversationId}><time dateTime={episode.updatedAt}>{episode.updatedAt.slice(0, 10)}</time> {episode.summary}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {memory && (memory.facts.length > 0 || memory.episodes.length > 0) && (
+                confirmForget ? (
+                  <div className="chat-pending-actions">
+                    <button type="button" className="chat-confirm" onClick={() => void forget()}>Yes, forget everything</button>
+                    <button type="button" className="chat-decline" onClick={() => setConfirmForget(false)}>Keep it</button>
+                  </div>
+                ) : (
+                  <button type="button" className="chat-decline" onClick={() => setConfirmForget(true)}>Forget everything</button>
+                )
+              )}
+              <p className="chat-memory-note">Kept for 180 days. Health, ID and payment details are never remembered.</p>
+            </div>
+          )}
+
+          <div className="chat-messages" ref={listRef} aria-live="polite" aria-busy={busy} hidden={memoryOpen}>
             {messages.length === 0 && (
               <div className="chat-empty">
                 <p>Hi {userName.split(' ')[0]}, how can I help?</p>
@@ -241,6 +496,20 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
                     </div>
                   </div>
                 )}
+                {message.memory && (message.memory.recalled.length > 0 || message.memory.learned.length > 0) && (
+                  <ul className="chat-memory-chips" aria-label="Memory used">
+                    {message.memory.learned.map((item, index) => <li key={`l${index}`} className="learned">Learned · {item.detail}</li>)}
+                    {message.memory.recalled.map((item, index) => <li key={`r${index}`}>{MEMORY_LABELS[item.type]} · {item.detail}</li>)}
+                  </ul>
+                )}
+                {message.answeredBy && (
+                  <div className="chat-source">
+                    <span className={`chat-engine ${message.answeredBy === 'ENGINE' ? 'own' : 'ai'}`}>
+                      {message.answeredBy === 'ENGINE' ? 'Nexora engine · no LLM' : 'AI model'}
+                    </span>
+                    {message.intent && <span className="chat-intent" title={`Confidence ${Math.round(message.intent.confidence * 100)}%`}>{humanise(message.intent.name)}</span>}
+                  </div>
+                )}
                 {message.agents.length > 0 && (
                   <ul className="chat-agents" aria-label="Answered by">
                     {message.agents.map((agent) => <li key={agent}>{AGENT_LABELS[agent] ?? humanise(agent)}</li>)}
@@ -268,9 +537,10 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
             />
             <button type="submit" className="chat-send" disabled={busy || !draft.trim()} aria-label="Send message"><SendIcon /></button>
           </form>
+          </div>
         </section>
       )}
-      <button
+      {!expanded && <button
         type="button"
         ref={launcherRef}
         className="chat-launcher"
@@ -280,7 +550,7 @@ export function ChatWidget({ token, userName, title = 'Nexora Ops assistant', st
         onClick={() => (open ? close() : setOpen(true))}
       >
         {open ? <CloseIcon /> : <ChatIcon />}
-      </button>
+      </button>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 # ADR-0013: Multi-agent workflows with LangGraph and LangChain
 
-- Status: Proposed
+- Status: Accepted (implemented in agent-service, Phase 7)
 - Date: 2026-12-09
 - Amends: ADR-0005 §2 ("plain `httpx`, no vendor SDK") for agent-service and claims-service only
 - Builds on: ADR-0005 (Azure OpenAI, offline fallback), ADR-0007 (claim assessment, human in the loop),

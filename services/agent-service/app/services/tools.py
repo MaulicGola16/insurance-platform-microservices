@@ -186,6 +186,45 @@ class ToolRunner:
         status, body = await self._call("GET", f"{base}/{ident}", principal)
         return self._error(status) or ToolOutcome(_object_payload(body))
 
+    def _record_base(self, kind: str) -> str:
+        return {
+            "policy": f"{self.s.policy_service_url}/policies",
+            "claim": f"{self.s.claims_service_url}/claims",
+            "payment": f"{self.s.payment_service_url}/payments",
+        }[kind]
+
+    async def records(self, kind: str, p: Principal, customer_id: str | None = None) -> ToolOutcome:
+        """The caller's policies / claims / payments, optionally narrowed to one customer (staff focus)."""
+        params: dict[str, Any] = {"size": 20}
+        if customer_id and kind == "policy":
+            params["customerId"] = customer_id
+        outcome = await self._list(self._record_base(kind), p, params)
+        if customer_id and "items" in outcome.result:  # claims/payments take no customerId filter upstream
+            outcome.result["items"] = [
+                i for i in outcome.result["items"] if str(i.get("customerId")) == customer_id
+            ]
+            outcome.result.pop("total", None)
+        return outcome
+
+    async def record(self, kind: str, raw_id: str, p: Principal) -> ToolOutcome:
+        return await self._get(self._record_base(kind), raw_id, p)
+
+    async def customer_directory(self, p: Principal) -> list[dict[str, str]]:
+        """Customers a staff caller may see (ADR-0014): AGENT → assigned, ADMIN → all. Others → none."""
+        if p.role == "AGENT":
+            url, params = f"{self.s.auth_service_url}/auth/agents/me/customers", {"size": "100"}
+        elif p.role == "ADMIN":
+            url, params = f"{self.s.auth_service_url}/auth/users", {"role": "CUSTOMER", "size": "100"}
+        else:
+            return []
+        status, body = await self._call("GET", url, p, params=params)
+        items = body.get("items", []) if status == 200 and isinstance(body, dict) else []
+        return [
+            {"id": str(i["id"]), "name": str(i["fullName"])[:80]}
+            for i in items
+            if isinstance(i, dict) and i.get("id") and i.get("fullName")
+        ]
+
     # ---------------------------------------------------------------- tools
 
     async def _t_search_knowledge(self, args: dict[str, Any], p: Principal, _c: TaskCreator) -> ToolOutcome:

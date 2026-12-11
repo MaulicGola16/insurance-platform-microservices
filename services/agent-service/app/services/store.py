@@ -5,10 +5,17 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from app.models.tables import AgentAuditRow, AgentTaskRow, ConversationRow, MessageRow
+from app.models.tables import (
+    AgentAuditRow,
+    AgentTaskRow,
+    ConversationRow,
+    MemoryEpisodeRow,
+    MessageRow,
+    WorkingMemoryRow,
+)
 
 
 class Store:
@@ -79,6 +86,22 @@ class Store:
             s.add(MessageRow(id=uuid.uuid4(), conversation_id=conv_id, created_at=now, **user_message))
             s.add(MessageRow(id=uuid.uuid4(), conversation_id=conv_id, created_at=now, **assistant_message))
             s.add(AgentAuditRow(id=uuid.uuid4(), conversation_id=conv_id, created_at=now, **audit))
+
+    async def delete_conversation(self, conversation_id: uuid.UUID) -> None:
+        """BR-26: messages (cascade), working memory, episode go; tasks are kept but unlinked; audit stays."""
+        async with self.sessions.begin() as s:
+            await s.execute(
+                update(AgentTaskRow)
+                .where(AgentTaskRow.conversation_id == conversation_id)
+                .values(conversation_id=None)
+            )
+            await s.execute(
+                delete(WorkingMemoryRow).where(WorkingMemoryRow.conversation_id == conversation_id)
+            )
+            await s.execute(
+                delete(MemoryEpisodeRow).where(MemoryEpisodeRow.conversation_id == conversation_id)
+            )
+            await s.execute(delete(ConversationRow).where(ConversationRow.id == conversation_id))
 
     async def create_task(self, **values: Any) -> AgentTaskRow:
         row = AgentTaskRow(id=uuid.uuid4(), status="OPEN", **values)

@@ -303,7 +303,8 @@ scripts/             helper scripts (AI DB creation, security scans)
 | [0010](specs/adr/0010-ai-policy-finder.md) | AI policy finder with deterministic shortlist and validated ranking |
 | [0011](specs/adr/0011-underwriting-queue.md) | Underwriting queue, claim filing rules, admin users and audit |
 | [0012](specs/adr/0012-ci-cd-github-actions.md) | CI/CD with GitHub Actions and Docker Hub releases |
-| [0013](specs/adr/0013-multi-agent-langgraph.md) | Multi-agent workflows with LangGraph and LangChain (proposed) |
+| [0013](specs/adr/0013-multi-agent-langgraph.md) | Multi-agent workflows with LangGraph and LangChain |
+| [0014](specs/adr/0014-in-house-chatbot-and-agent-memory.md) | In-house chatbot engine (LLM as fallback) and agent memory |
 
 ---
 

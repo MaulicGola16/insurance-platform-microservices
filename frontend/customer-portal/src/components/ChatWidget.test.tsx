@@ -161,6 +161,152 @@ describe('ChatWidget', () => {
     await waitFor(() => expect(screen.getByLabelText('Message the assistant')).not.toBeDisabled());
   });
 
+  it('shows the engine badge, intent and memory chips (ADR-0014)', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(reply({
+      reply: 'Claim CLM-2026-000077 is approved.',
+      citations: [],
+      toolsUsed: ['get_claim'],
+      answeredBy: 'ENGINE',
+      intent: { name: 'CLAIM_DETAIL', confidence: 0.93 },
+      memory: {
+        recalled: [{ type: 'WORKING', detail: '“the second one” → CLM-2026-000077' }],
+        learned: [{ type: 'SEMANTIC', detail: 'Best time to contact: evening' }],
+      },
+    })));
+    fetchMock.mockResolvedValueOnce(jsonResponse(reply({ answeredBy: 'LLM', intent: { name: 'KNOWLEDGE', confidence: 0.7 } })));
+    const user = renderWidget();
+    await user.click(screen.getByRole('button', { name: 'Open assistant' }));
+    await user.type(screen.getByLabelText('Message the assistant'), 'status of the second one{Enter}');
+
+    expect(await screen.findByText('Nexora engine · no LLM')).toBeInTheDocument();
+    expect(screen.getByText('claim detail')).toHaveAttribute('title', 'Confidence 93%');
+    expect(screen.getByText('This chat · “the second one” → CLM-2026-000077')).toBeInTheDocument();
+    expect(screen.getByText('Learned · Best time to contact: evening')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Message the assistant'), 'Does Gold cover maternity?{Enter}');
+    expect(await screen.findByText('AI model')).toBeInTheDocument();
+  });
+
+  it('shows what it remembers, forgets one fact and asks before forgetting everything', async () => {
+    const view = {
+      facts: [{ key: 'contact_time', label: 'Best time to contact', value: 'evening', updatedAt: '2026-12-11T10:00:00Z' }],
+      episodes: [{ conversationId: CONVERSATION, summary: 'Listed your claims', updatedAt: '2026-12-10T09:00:00Z' }],
+    };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(view))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ ...view, facts: [] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ facts: [], episodes: [] }));
+    const user = renderWidget();
+    await user.click(screen.getByRole('button', { name: 'Open assistant' }));
+    await user.click(screen.getByRole('button', { name: 'Memory' }));
+
+    expect(await screen.findByText('evening')).toBeInTheDocument();
+    expect(screen.getByText('Listed your claims')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenLastCalledWith('http://api.test/api/assistant/memory', expect.objectContaining({ method: 'GET' }));
+
+    await user.click(screen.getByRole('button', { name: 'Forget Best time to contact' }));
+    await waitFor(() => expect(screen.queryByText('evening')).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls[1][0]).toBe('http://api.test/api/assistant/memory/facts/contact_time');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'DELETE' });
+
+    await user.click(screen.getByRole('button', { name: 'Forget everything' }));
+    expect(fetchMock).toHaveBeenCalledTimes(3); // nothing deleted until confirmed
+    await user.click(screen.getByRole('button', { name: 'Yes, forget everything' }));
+    expect(await screen.findByText(/Nothing yet/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls[3][0]).toBe('http://api.test/api/assistant/memory');
+    expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'DELETE' });
+
+    await user.click(screen.getByRole('button', { name: 'Back to chat' }));
+    expect(screen.getByText('Hi Asha, how can I help?')).toBeVisible();
+  });
+
+  it('goes full screen with a chat sidebar, opens an old chat and starts a new one', async () => {
+    const now = new Date().toISOString();
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ items: [
+        { id: CONVERSATION, title: 'show my claims', updatedAt: now },
+        { id: '22222222-2222-4222-8222-222222222222', title: 'cancel my policy', updatedAt: '2020-01-01T00:00:00Z' },
+      ] }))
+      .mockResolvedValueOnce(jsonResponse({ id: CONVERSATION, title: 'show my claims', updatedAt: now, messages: [
+        { role: 'user', content: 'show my claims', createdAt: now },
+        { role: 'assistant', content: 'Your claims: 1. CLM-2026-000042', citations: [], toolsUsed: ['list_my_claims'], createdAt: now },
+      ] }));
+    const user = renderWidget();
+    await user.click(screen.getByRole('button', { name: 'Open assistant' }));
+    await user.click(screen.getByRole('button', { name: 'Full screen' }));
+
+    expect(screen.getByRole('dialog')).toHaveClass('expanded');
+    expect(screen.queryByRole('button', { name: 'Close assistant', expanded: true })).not.toBeInTheDocument(); // launcher hidden
+    expect(await screen.findByRole('button', { name: 'show my claims' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Older' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://api.test/api/assistant/conversations');
+
+    await user.type(screen.getByLabelText('Search chats'), 'cancel');
+    expect(screen.queryByRole('button', { name: 'show my claims' })).not.toBeInTheDocument();
+    await user.clear(screen.getByLabelText('Search chats'));
+
+    await user.click(screen.getByRole('button', { name: 'show my claims' }));
+    expect(await screen.findByText('Your claims: 1. CLM-2026-000042')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'show my claims' })).toHaveAttribute('aria-current', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('Your claims: 1. CLM-2026-000042')).not.toBeInTheDocument();
+    expect(screen.getByText('Hi Asha, how can I help?')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).not.toHaveClass('expanded');
+    expect(screen.getByRole('button', { name: 'Full screen' })).toBeInTheDocument();
+  });
+
+  it('deletes a chat from the ⋯ menu only after confirming', async () => {
+    const now = new Date().toISOString();
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ items: [
+        { id: CONVERSATION, title: 'show my claims', updatedAt: now },
+        { id: OTHER, title: 'cancel my policy', updatedAt: now },
+      ] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const user = renderWidget();
+    await user.click(screen.getByRole('button', { name: 'Open assistant' }));
+    await user.click(screen.getByRole('button', { name: 'Full screen' }));
+
+    const more = await screen.findByRole('button', { name: 'Options for cancel my policy' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    await user.click(more);
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('menuitem', { name: 'Delete chat' }));
+
+    // asks first; Cancel keeps it
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'cancel my policy' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Options for cancel my policy' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete chat' }));
+    expect(screen.getByRole('group', { name: 'Delete cancel my policy?' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'cancel my policy' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'show my claims' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][0]).toBe(`http://api.test/api/assistant/conversations/${OTHER}`);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'DELETE' });
+  });
+
+  it('Escape closes an open chat menu before leaving full screen', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ items: [{ id: CONVERSATION, title: 'show my claims', updatedAt: new Date().toISOString() }] }));
+    const user = renderWidget();
+    await user.click(screen.getByRole('button', { name: 'Open assistant' }));
+    await user.click(screen.getByRole('button', { name: 'Full screen' }));
+    await user.click(await screen.findByRole('button', { name: 'Options for show my claims' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveClass('expanded');
+  });
+
   it('closes on Escape and returns focus to the launcher', async () => {
     const user = renderWidget();
     await user.click(screen.getByRole('button', { name: 'Open assistant' }));

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     jwt_issuer: str = "insurance-auth"
     jwt_audience: str = "insurance-platform"
 
+    auth_service_url: str = "http://auth-service:3001"  # customer directory for staff (ADR-0014)
     rag_service_url: str = "http://rag-service:8004"
     catalog_service_url: str = "http://catalog-service:3002"
     policy_service_url: str = "http://policy-service:8081"
@@ -46,7 +47,14 @@ class Settings(BaseSettings):
     graph_recursion_limit: int = Field(40, ge=10, le=200)
     graph_checkpoint_ttl_days: int = Field(30, ge=1, le=365)
 
+    # In-house engine and memory (ADR-0014)
+    engine_enabled: bool = True  # false → every message goes to the LLM graph (memory still on)
+    engine_confidence_threshold: float = Field(0.45, ge=0, le=1)
+    memory_retention_days: int = Field(180, ge=1, le=3650)
+    memory_episodes_recalled: int = Field(3, ge=0, le=10)
+
     @field_validator(
+        "auth_service_url",
         "rag_service_url",
         "catalog_service_url",
         "policy_service_url",
